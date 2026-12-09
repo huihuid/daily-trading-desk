@@ -403,8 +403,8 @@ class DeskRulesTest(unittest.TestCase):
     def test_r3_filters_weak_rr_and_uses_s11_specific_drawdown_risk_ceiling(self):
         histories = {"NVDA": History(self.data.bars["NVDA"])}
         equity = 100_000
-        weak = make_signal("S11-THEME-POSITION", "test", 100, 99, target=103)
-        strong = replace(weak, target=104)
+        weak = make_signal("S11-THEME-POSITION", "test", 50, 49, target=53)
+        strong = replace(weak, target=54)
         for drawdown, expected in ((0, 300), (.08, 150), (.12, 75)):
             with self.subTest(drawdown=drawdown):
                 _, _, risk = inputs({"equity": equity, "peak": equity / (1 - drawdown), "pilot": False})
