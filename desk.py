@@ -119,19 +119,41 @@ def outlook(indexes, universe, picks, risk):
     lows = sum(h.last.low <= h.interval(252)[1] for h in universe.values())
     setups = len({symbol for symbol, signal, _ in picks if signal.triggered and not signal.watch_only})
     maximum_distribution = max(len(s["distribution"]) for s in states.values())
-    if (all(s["below50"] for s in states.values()) or any(s["below200"] for s in states.values())
-            or maximum_distribution >= 5):
+    correction = []
+    below_200 = [symbol for symbol, state in states.items() if state["below200"]]
+    if all(s["below50"] for s in states.values()):
+        correction.append("Both indexes closed below their 50-session average.")
+    if below_200:
+        correction.append(f'{", ".join(below_200)} closed below the 200-session average.')
+    if maximum_distribution >= 5:
+        correction.append(f"At least one index had {maximum_distribution} selling days (5 or more flags a correction).")
+    pressure = []
+    if maximum_distribution == 4:
+        pressure.append("At least one index had 4 selling days in the last 25 sessions.")
+    if breadth < .50:
+        pressure.append("Fewer than half of eligible stocks closed above their 50-session average.")
+    if not all(s["trend"] for s in states.values()):
+        pressure.append("At least one index did not pass the trend check.")
+    if correction:
         regime, ceiling, count, budget = "Correction", .20, 1, .0015
-        summary = "Major-index trend or distribution signals are weak. Only qualified Kell reversals can open new positions."
-    elif maximum_distribution >= 4 or breadth < .50 or not all(s["trend"] for s in states.values()):
+        drivers = correction
+        summary = "Protect capital: only qualified Kell reversals can become new buy plans."
+    elif pressure:
         regime, ceiling, count, budget = "Uptrend Under Pressure", .40, 1, .0025
-        summary = "Index trend, breadth, or distribution is mixed. Reduce exposure and be selective with new entries."
-    elif setups < 3:
-        regime, ceiling, count, budget = "Confirmed Uptrend", .60, 2, .0035
-        summary = "Both indices are in rising trends, but few setups triggered. Keep a lower exposure ceiling."
+        drivers = pressure
+        summary = "Stay selective: the desk lowers the exposure ceiling and allows at most one new buy plan."
     else:
-        regime, ceiling, count, budget = "Confirmed Uptrend", 1, 3, .005
-        summary = "Both indices are in rising trends with broad participation and multiple triggered setups."
+        regime = "Confirmed Uptrend"
+        drivers = ["Both indexes passed the trend check with fewer than 4 selling days each.",
+                   "At least half of eligible stocks closed above their 50-session average."]
+        if setups < 3:
+            ceiling, count, budget = .60, 2, .0035
+            drivers.append(f"Only {setups} stocks triggered; fewer than 3 keeps the exposure ceiling lower.")
+            summary = "The trend is supportive, but relatively few stocks offered an entry signal."
+        else:
+            ceiling, count, budget = 1, 3, .005
+            drivers.append(f"{setups} stocks triggered, meeting the threshold of 3.")
+            summary = "The trend and number of entry signals support the desk’s highest exposure ceiling."
     multiplier, gate, notes = 1, None, []
     if len(universe) < len(SECTOR) // 2:
         gate = "R1: fewer than half of the configured symbols meet the history and liquidity filters."
@@ -155,7 +177,7 @@ def outlook(indexes, universe, picks, risk):
     if month_lock_date:
         gate = f"R2: monthly loss reached 5% on {month_lock_date}; pause new entries for the rest of the month."
     return {"regime": regime, "ceiling": ceiling, "new_limit": count, "base_risk": budget,
-            "risk": budget * multiplier, "multiplier": multiplier, "summary": summary,
+            "risk": budget * multiplier, "multiplier": multiplier, "summary": summary, "drivers": drivers,
             "indexes": states, "breadth": breadth, "highs": highs, "lows": lows, "setups": setups,
             "coverage": width, "configured": len(SECTOR), "gate": gate, "notes": notes,
             "month_lock_date": month_lock_date}

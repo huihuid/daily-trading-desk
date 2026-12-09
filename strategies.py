@@ -133,7 +133,10 @@ def sepa(h):
         return
     rv = h.last.volume / h.adv(50)
     active = h.c > pivot and rv >= 1.4
-    return make_signal("S1-SEPA", f"Trend Template passed. Final contraction {depth:.1%}; volume {rv:.2f}× ADV50.",
+    trigger = ("Closed above the pivot on enough volume." if active else
+               f"Needs a close above ${pivot:.2f} with at least 1.4× average volume.")
+    return make_signal("S1-SEPA", f"Passed the uptrend checks; the price range narrowed to {depth:.1%} "
+                       f"on lighter trading. Today's volume: {rv:.2f}× its 50-day average. {trigger}",
                        h.c if active else pivot, low, triggered=active)
 
 
@@ -156,7 +159,10 @@ def breakout(h):
             continue
         pivot, _ = h.interval(n)
         active = h.c > pivot
-        signal = make_signal("S2-MOMO-BO", f"{advance:.0%} prior run; {n}-session base; ATR ratio {compression:.2f}.",
+        trigger = ("Closed above the base high." if active else f"Needs a close above ${pivot:.2f}.")
+        signal = make_signal("S2-MOMO-BO", f"Top 2% by recent return on at least one of the desk's lookbacks; "
+                             f"rose {advance:.0%} before a {n}-session base. Recent price swings were "
+                             f"{compression:.0%} of the longer-term range measure. {trigger}",
                              h.c if active else pivot, h.last.low, triggered=active, cap=min(adr, .08))
         if signal:
             return signal
@@ -166,7 +172,9 @@ def episodic(h):
     gap = h.last.open / h.closes[-2] - 1
     rv = h.last.volume / h.adv(50)
     if gap >= .10 and rv >= 1 and h.ret(63, -1) <= .20:
-        return make_signal("S3-EP", f"Opened +{gap:.1%} on {rv:.2f}× daily volume. Early volume and news not verified.",
+        return make_signal("S3-EP", f"Opened {gap:+.1%} above the prior close and traded {rv:.2f}× its usual "
+                           f"50-day volume after a prior 63-session return of {h.ret(63, -1):+.1%}. "
+                           "News and early trading still need confirmation.",
                            h.c, h.last.low, triggered=False, watch_only=True, cap=None)
 
 
@@ -180,18 +188,21 @@ def wedge_pop(h, i):
 def kell(h):
     e20 = h.ema(20)
     if wedge_pop(h, -1):
-        return make_signal("S4-KELL-CYCLE", "Wedge pop: reclaimed both EMAs after ten closes below them on ≥1.5× ADV50.",
+        return make_signal("S4-KELL-CYCLE", "Wedge pop: closed above the 10- and 20-day exponential averages "
+                           "after ten closes below both, on at least 1.5× average volume.",
                            h.c, h.last.low)
     if .99 * e20 <= h.last.low <= 1.01 * e20 and h.c > h.ema(10):
         if any(wedge_pop(h, i) for i in range(-16, -1)):
-            return make_signal("S4-KELL-CYCLE", "Crossback: EMA20 touch within 15 sessions of a wedge pop.",
+            return make_signal("S4-KELL-CYCLE", "Crossback: price returned to within 1% of the 20-day exponential "
+                               "average within 15 sessions of a wedge pop, then closed above the 10-day average.",
                                h.c, h.last.low)
     prior = h.bars[-2]
     if (h.ema(20, -2) - prior.close >= 2.5 * h.atr(20)
             and min(abs(prior.close / h.sma(n, -1) - 1) for n in (50, 200)) <= .02
             and h.last.low < prior.low and h.last.high > prior.high
             and h.c > prior.high and h.last.volume >= 1.5 * h.adv(50)):
-        return make_signal("S4-KELL-CYCLE", "Outside reversal on ≥1.5× volume, after a ≥2.5 ATR extension into support.",
+        return make_signal("S4-KELL-CYCLE", "Outside reversal: after an unusually large drop toward a long-term average, "
+                           "price fell below the prior day's low but closed above its high on at least 1.5× average volume.",
                            h.c, h.last.low, target=e20, reversal=True)
 
 
@@ -199,7 +210,9 @@ def pullback(h):
     adr = h.adr()
     if (h.ema(9) > h.ema(21) > h.ema(50) and adr >= .05 and h.momentum[21] >= 95
             and h.last.low <= max(h.ema(9), 1.01 * h.ema(21)) and h.c > h.ema(9)):
-        return make_signal("S5-PULLBACK-RECLAIM", f"9/21/50 EMAs stacked; {adr:.1%} ADR and close reclaimed EMA9.",
+        return make_signal("S5-PULLBACK-RECLAIM", f"Top 5% by 21-session return, with a {adr:.1%} average daily range "
+                           "and short-term averages above longer ones. Price pulled back toward those averages "
+                           "but finished above the 9-day exponential average.",
                            h.c, h.last.low, cap=.5 * adr)
 
 
@@ -211,7 +224,9 @@ def accumulation(h):
         down += b.volume if b.close < prev.close else 0
     if (h.rs >= 80 and day.high > day.low and day.close >= day.low + .75 * (day.high - day.low)
             and day.volume >= 1.5 * h.adv(50) and down and up >= 1.2 * down):
-        return make_signal("S7-LASTHOUR-ACCUM", f"Close in top quartile; 50-day up/down volume {up / down:.2f}×. No final-hour confirmation.",
+        return make_signal("S7-LASTHOUR-ACCUM", f"Closed in the top quarter of its daily range on heavy volume; "
+                           f"volume on up days was {up / down:.2f}× volume on down days over 50 sessions. "
+                           "The desk cannot verify final-hour buying.",
                            h.c, day.low, triggered=False, watch_only=True, cap=.05)
 
 
@@ -226,7 +241,11 @@ def weekly_base(h):
         if 1 - low / pivot > .35:
             continue
         active = h.c > pivot and h.last.volume >= 1.5 * h.adv(50)
-        signal = make_signal("S8-WEEKLY-BASE", f"{n}-session base, {(1-low/pivot):.1%} deep; final 10 sessions {(1-tight_lo/tight_hi):.1%}.",
+        trigger = ("Closed above the base on enough volume." if active else
+                   f"Needs a close above ${pivot:.2f} with at least 1.5× average volume.")
+        signal = make_signal("S8-WEEKLY-BASE", f"Price stayed within a {(1-low/pivot):.1%} range over {n} sessions "
+                             f"and tightened to {(1-tight_lo/tight_hi):.1%} over the prior 10. "
+                             f"The estimated target offers at least 5× the risk to the stop. {trigger}",
                              h.c if active else pivot, tight_lo, triggered=active, target=2*pivot-low)
         if signal and signal.rr >= 5:
             return signal
@@ -247,7 +266,9 @@ def theme(h, group, stats):
     step = 10 if h.c >= 100 else 5
     target = (int(h.c / step) + 1) * step
     signal = make_signal("S11-THEME-POSITION",
-                         f"{group}: {hits} recent leaders at 52-week highs; median 63-day return {gain:+.1%}.",
+                         f"{group} had {hits} stocks hit 52-week highs recently (median 63-day return {gain:+.1%}). "
+                         f"This stock scored {h.rs:.0f} on the relative-strength percentile scale and closed above "
+                         "its prior 20-session high.",
                          h.c, h.last.low, target=target)
     if signal and signal.rr >= 4:
         return signal
