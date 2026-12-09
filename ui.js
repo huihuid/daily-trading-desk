@@ -24,15 +24,23 @@ function readSaved() {
   return config.example || emptyPortfolio();
 }
 
-function url(path) {
-  return path + (sample ? "?mode=demo" : "");
-}
-
-async function api(path, options) {
-  const response = await fetch(url(path), options);
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "Request failed.");
-  return data;
+async function api(path, demo, options) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const response = await fetch(path + (demo ? "?mode=demo" : ""), {...options, signal: controller.signal});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Request failed.");
+    return data;
+  } catch (e) {
+    if (e.name === "AbortError") throw new Error("The request timed out. Retry or try the offline demo.");
+    if (e instanceof TypeError || e instanceof SyntaxError) {
+      throw new Error("Could not reach the desk. Retry or reload the page.");
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function message(element, text) {
@@ -46,9 +54,12 @@ function nav() {
   $("next").disabled = n <= 0;
 }
 
-async function configure() {
+async function configure(keepDate = false) {
+  const oldSample = config?.sample;
+  const historical = keepDate && config && $("date").selectedIndex > 0 ? $("date").value : null;
   const id = ++sequence;
   config = null;
+  report = null;
   $("report").hidden = true;
   $("loading").hidden = false;
   $("loading").textContent = "Preparing the desk…";
@@ -56,16 +67,24 @@ async function configure() {
   $("source").className = "source";
   $("sourceDetail").textContent = "Fetching completed sessions.";
   for (const name of ["date", "previous", "next", "edit"]) $(name).disabled = true;
+  $("refresh").hidden = sample;
+  $("refresh").disabled = true;
   $("mode").textContent = sample ? "Switch to market data" : "Try offline demo";
   message($("error"), "");
   try {
-    const next = await api("/api/config");
+    const next = await api("/api/config", sample);
     if (id !== sequence) return;
     config = next;
+    $("source").textContent = config.source;
+    $("source").className = "source" + (config.sample ? " demo" : "");
+    $("sourceDetail").textContent = config.detail;
     portfolio = readSaved();
     $("date").innerHTML = config.dates.map(d => '<option value="' + esc(d) + '">' + esc(readableDate(d)) + "</option>").join("");
+    if (oldSample === config.sample && config.dates.includes(historical)) $("date").value = historical;
     $("symbols").innerHTML = config.universe.map(s => '<option value="' + esc(s) + '"></option>').join("");
     $("mode").hidden = config.forced_demo;
+    $("refresh").hidden = config.forced_demo || sample;
+    $("refresh").disabled = false;
     $("date").disabled = $("edit").disabled = false;
     nav();
     drawRules();
@@ -73,12 +92,19 @@ async function configure() {
   } catch (e) {
     if (id !== sequence) return;
     $("loading").hidden = true;
+    $("refresh").disabled = false;
+    $("source").textContent = "DATA UNAVAILABLE";
+    $("sourceDetail").textContent = "No session was loaded.";
     message($("error"), e.message);
   }
 }
 
 async function loadReport(data, save = false) {
   if (!config) return;
+  if (save && config.sample && !sample && !config.forced_demo) {
+    message($("formError"), "Market data is unavailable. Retry market data or switch to the offline demo.");
+    return;
+  }
   const id = ++sequence;
   const selected = $("date").value;
   const month = selected.slice(0, 7);
@@ -88,7 +114,7 @@ async function loadReport(data, save = false) {
   $("report").hidden = true;
   message($("error"), "");
   try {
-    const result = await api("/api/report", {
+    const result = await api("/api/report", config.sample, {
       method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({date: selected, portfolio: {
         ...data, monthLocks: undefined, month_lock_date: monthLocks[month],
@@ -104,7 +130,8 @@ async function loadReport(data, save = false) {
     report = result;
     $("source").textContent = result.source;
     $("source").className = "source" + (result.sample ? " demo" : "");
-    $("sourceDetail").textContent = result.detail;
+    $("sourceDetail").textContent = config.sample ? config.detail +
+      (selected !== config.dates[0] ? " Viewing historical demo session: " + selected + "." : "") : result.detail;
     expanded = false;
     drawMarket();
     drawWatch();
@@ -115,7 +142,7 @@ async function loadReport(data, save = false) {
     if (id !== sequence) return;
     $("loading").hidden = true;
     if (save) {
-      $("report").hidden = !report;
+      $("report").hidden = report?.date !== selected;
       message($("formError"), e.message);
     } else {
       message($("error"), e.message);
@@ -289,6 +316,7 @@ $("date").onchange = () => { nav(); loadReport(portfolio); };
 $("previous").onclick = () => { $("date").selectedIndex++; $("date").onchange(); };
 $("next").onclick = () => { $("date").selectedIndex--; $("date").onchange(); };
 $("mode").onclick = () => { sample = !sample; configure(); };
+$("refresh").onclick = () => configure(true);
 $("edit").onclick = () => { fillForm(portfolio); $("portfolio").showModal(); };
 $("close").onclick = () => $("portfolio").close();
 $("loadExample").onclick = () => fillForm(config.example);

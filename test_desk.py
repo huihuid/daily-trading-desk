@@ -1,10 +1,13 @@
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime
 import json
 from pathlib import Path
+from shutil import which
 import socket
+import subprocess
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
+from time import monotonic
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -12,7 +15,7 @@ from urllib.request import Request, urlopen
 
 from app import DeskServer, Handler, sample_portfolio
 from desk import Holding, build_report, history_as_of, holding_action, index_state, inputs, plan, suggested_shares
-from market_data import Bar, MarketData, decode, demo_market, load_market, sessions
+from market_data import ET, Bar, MarketData, decode, demo_market, expected_session, load_market, sessions
 from strategies import History, make_signal
 
 
@@ -300,8 +303,50 @@ class DeskRulesTest(unittest.TestCase):
         self.assertEqual(len(state["series"]), 32)
 
 
+class MarketFreshnessTest(unittest.TestCase):
+    def test_cutoff_follows_eastern_market_closes(self):
+        for now, expected in (
+                ("2026-11-25T15:59", "2026-11-24"), ("2026-11-25T16:00", "2026-11-25"),
+                ("2026-11-26T20:00", "2026-11-25"), ("2026-11-27T12:59", "2026-11-25"),
+                ("2026-11-27T13:00", "2026-11-27"), ("2026-11-28T20:00", "2026-11-27"),
+                ("2026-11-29T20:00", "2026-11-27"), ("2026-11-30T09:30", "2026-11-27"),
+                ("2026-04-03T20:00", "2026-04-02"), ("2025-01-09T20:00", "2025-01-08"),
+                ("2021-12-31T20:00", "2021-12-31"), ("2026-07-03T21:00", "2026-07-02"),
+                ("2026-06-19T21:00", "2026-06-18"), ("2026-12-25T20:00", "2026-12-24")):
+            with self.subTest(now=now):
+                self.assertEqual(expected_session(datetime.fromisoformat(now).replace(tzinfo=ET)).isoformat(),
+                                 expected)
+
+    def test_cache_only_reused_when_current_and_rechecks_late_bars(self):
+        complete = demo_market().bars
+        lagging = {symbol: bars[:-1] for symbol, bars in complete.items()}
+        close = datetime(2026, 4, 29, 16, 10, tzinfo=ET)
+        with TemporaryDirectory() as tmp, patch("market_data.CACHE", Path(tmp) / "nasdaq.json"), (
+                patch("market_data.datetime", wraps=datetime)) as clock, patch("market_data.fetch") as fetch:
+            clock.now.return_value = close
+            fetch.side_effect = lambda symbol, cutoff: lagging[symbol]
+            first = load_market()
+            self.assertEqual(sessions(first)[0], "2026-04-28")
+            fetch.side_effect = lambda symbol, cutoff: complete[symbol]
+            current = load_market()
+            self.assertEqual(sessions(current)[0], "2026-04-29")
+            self.assertEqual(fetch.call_args.args[1], close.date())
+            fetch.reset_mock()
+            self.assertEqual(load_market().source, "Nasdaq · cached")
+            fetch.assert_not_called()
+
+    def test_disjoint_indexes_fall_back_without_downloading_universe(self):
+        bars = demo_market().bars
+        qqq = [replace(b, date="2030" + b.date[4:]) for b in bars["QQQ"]]
+        with TemporaryDirectory() as tmp, patch("market_data.CACHE", Path(tmp) / "nasdaq.json"), (
+                patch("market_data.fetch", side_effect=lambda symbol, cutoff:
+                      {"SPY": bars["SPY"], "QQQ": qqq}[symbol])) as fetch:
+            self.assertTrue(load_market().sample)
+            self.assertEqual(fetch.call_count, 2)
+
+
 class DemoHTTPTest(unittest.TestCase):
-    def test_report_labels_the_snapshot_after_refresh_changes_data_source(self):
+    def test_market_report_rejects_demo_after_refresh_changes_data_source(self):
         fallback = demo_market("Nasdaq unavailable. Demo prices and signals are fictional.")
         nasdaq = MarketData(fallback.bars, "Nasdaq · daily", "Fetched just now.")
         with patch("app.load_market", side_effect=[nasdaq, fallback]), DeskServer(("127.0.0.1", 0), False) as server:
@@ -315,8 +360,8 @@ class DemoHTTPTest(unittest.TestCase):
                 self.assertEqual(first_tab["source"], nasdaq.source)
                 raw = json.dumps({"date": first_tab["dates"][0]}).encode()
 
-                def post():
-                    req = Request(base + "/api/report", raw, {"Content-Type": "application/json"})
+                def post(mode=""):
+                    req = Request(base + "/api/report" + mode, raw, {"Content-Type": "application/json"})
                     with urlopen(req, timeout=3) as response:
                         return json.load(response)
 
@@ -325,15 +370,58 @@ class DemoHTTPTest(unittest.TestCase):
                 self.assertEqual(live_report["detail"], first_tab["detail"])
                 self.assertFalse(live_report["sample"])
                 server.loaded_at -= 900
+                server.market(False, refresh=True)
+                server.pending.result(timeout=3)
                 with urlopen(base + "/api/config", timeout=3) as response:
                     self.assertTrue(json.load(response)["sample"])
 
-                report = post()
+                with self.assertRaises(HTTPError) as caught:
+                    post()
+                self.assertEqual(caught.exception.code, 409)
+                self.assertIn("Market data is unavailable", json.load(caught.exception)["error"])
+
+                report = post("?mode=demo")
                 self.assertEqual(report["date"], first_tab["dates"][0])
                 self.assertTrue(report["sample"])
                 self.assertEqual(report["source"], fallback.source)
-                self.assertEqual(report["detail"], fallback.detail)
+                self.assertIn("fictional", report["detail"])
             finally:
+                server.shutdown()
+                server.loader.shutdown()
+                thread.join()
+
+    def test_slow_start_falls_back_and_recovers_without_mixing_reports(self):
+        provider_ready = Event()
+        nasdaq = MarketData(demo_market().bars, "Nasdaq · daily", "Fetched just now.")
+
+        def load():
+            provider_ready.wait(timeout=8)
+            return nasdaq
+
+        with patch("app.load_market", side_effect=load) as loader, DeskServer(("127.0.0.1", 0), False) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            base = f"http://127.0.0.1:{server.server_port}"
+            try:
+                start = monotonic()
+                with urlopen(base + "/api/config", timeout=4) as response:
+                    preview = json.load(response)
+                self.assertLess(monotonic() - start, 4)
+                self.assertTrue(preview["sample"])
+                self.assertIn("still loading", preview["detail"])
+                provider_ready.set()
+                server.pending.result(timeout=3)
+                with urlopen(base + "/api/config", timeout=3) as response:
+                    self.assertFalse(json.load(response)["sample"])
+                raw = json.dumps({"date": preview["dates"][1]}).encode()
+                headers = {"Content-Type": "application/json"}
+                with urlopen(Request(base + "/api/report?mode=demo", raw, headers), timeout=3) as response:
+                    report = json.load(response)
+                self.assertTrue(report["sample"])
+                self.assertIn(preview["dates"][1], report["detail"])
+                loader.assert_called_once()
+            finally:
+                provider_ready.set()
                 server.shutdown()
                 server.loader.shutdown()
                 thread.join()
@@ -381,6 +469,14 @@ class DemoHTTPTest(unittest.TestCase):
                 server.shutdown()
                 server.loader.shutdown()
                 thread.join()
+
+
+class PortfolioUITest(unittest.TestCase):
+    @unittest.skipUnless(which("node"), "Node.js is required to run the UI regression test")
+    def test_automatic_demo_requires_opt_in_to_apply_portfolio(self):
+        script = Path(__file__).with_name("test_ui.js")
+        result = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

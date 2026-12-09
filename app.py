@@ -1,8 +1,8 @@
 """Run with python3 app.py; binds to localhost unless explicitly overridden."""
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
+from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 from threading import Lock
 
 from desk import build_report
-from market_data import ET, SECTOR, demo_market, load_market, sessions
+from market_data import ET, SECTOR, demo_market, expected_session, load_market, sessions
 from strategies import RULES
 
 
@@ -21,12 +21,15 @@ STATIC = {"/": ("index.html", "text/html"), "/ui.js": ("ui.js", "text/javascript
           "/style.css": ("style.css", "text/css")}
 
 
-def source_info(data, latest_session):
+def source_info(data, latest_session, selected=None):
     detail = data.detail
     if not data.sample:
-        detail += f" Latest common index session: {latest_session}."
-        if latest_session < (datetime.now(ET).date() - timedelta(days=4)).isoformat():
-            detail += " Source is lagging; verify quotes before using the plan."
+        expected = expected_session(datetime.now(ET)).isoformat()
+        detail += f" Latest available SPY/QQQ session: {latest_session}."
+        if latest_session < expected:
+            detail += f" Data not current: waiting for {expected} bars. Retry market data to check again."
+    if selected and selected != latest_session:
+        detail += f" Viewing historical session: {selected}."
     return {"source": data.source, "detail": detail, "sample": data.sample}
 
 
@@ -53,17 +56,34 @@ class DeskServer(ThreadingHTTPServer):
         self.loader = ThreadPoolExecutor(max_workers=1)
         self.lock = Lock()
         self.loaded_at = monotonic()
+        self.requested_session = expected_session(datetime.now(ET))
+        self.previous = None
         self.pending = None if demo else self.loader.submit(load_market)
 
     def market(self, sample, refresh=False):
         if sample or self.demo:
             return demo_market()
         with self.lock:
-            if refresh and self.pending.done() and monotonic() - self.loaded_at >= 900:
-                self.pending = self.loader.submit(load_market)
-                self.loaded_at = monotonic()
+            if self.pending.done():
+                data = self.pending.result()
+                expected = expected_session(datetime.now(ET))
+                retry = 60 if data.sample or sessions(data)[0] < expected.isoformat() else 900
+                if refresh and (expected != self.requested_session or monotonic() - self.loaded_at >= retry):
+                    self.previous = data if not data.sample else None
+                    self.pending = self.loader.submit(load_market)
+                    self.loaded_at = monotonic()
+                    self.requested_session = expected
+                else:
+                    return data
             pending = self.pending
-        return pending.result()
+            previous = self.previous
+        if previous and not pending.done():
+            return previous
+        try:
+            return pending.result(timeout=2)
+        except TimeoutError:
+            return demo_market("Nasdaq is still loading. All demo prices and signals are fictional. "
+                               "Retry market data to check again.")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -111,11 +131,14 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(raw, dict) or not isinstance(raw.get("date"), str):
                 raise ValueError("Choose a completed session.")
             data = self.server.market(sample)
+            if data.sample and not (sample or self.server.demo):
+                return self.json({"error": "Market data is unavailable. Retry market data or switch to the offline demo."},
+                                 HTTPStatus.CONFLICT)
             days = sessions(data)
             if raw["date"] not in days:
                 raise ValueError("Session not available for this data mode. Reload to refresh dates.")
             result = build_report(data, raw["date"], raw.get("portfolio", {}))
-            self.json({**result, **source_info(data, days[0])})
+            self.json({**result, **source_info(data, days[0], raw["date"])})
         except ValueError as e:
             self.json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
 
