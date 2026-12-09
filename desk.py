@@ -42,7 +42,7 @@ def inputs(raw):
     month_start = valid_number(raw.get("month_start") or equity, 1, 1e10, "Month-start equity")
     losses = valid_number(raw.get("losses") or 0, 0, 1000, "Consecutive losses")
     cooldown = valid_number(raw.get("cooldown") or 0, 0, 1000, "Sessions since fifth loss")
-    risk_used = valid_number(raw.get("risk_used") or 0, 0, 100, "Five-trade loss used (%)") / 100
+    risk_used = decimal(valid_number(raw.get("risk_used") or 0, 0, 100, "Five-trade loss used (%)")) / 100
     month_lock_date = raw.get("month_lock_date")
     if month_lock_date is not None:
         try:
@@ -164,7 +164,7 @@ def outlook(indexes, universe, picks, risk):
     if risk["drawdown"] >= .12 - 1e-10:
         multiplier *= .25
         notes.append("≥12% drawdown: quarter risk and cap the next five trades at 5% combined loss.")
-        if risk["risk_used"] >= .05:
+        if risk["risk_used"] >= Decimal(".05"):
             gate = "R2: the five-trade drawdown loss budget is exhausted."
     elif risk["drawdown"] >= .08 - 1e-10:
         multiplier *= .5
@@ -335,7 +335,7 @@ def plan(holdings, histories, picks, market, equity, risk):
         return recommendations, holdings_value_out, market["gate"]
     gross = holdings_value
     count, chosen = 0, set()
-    budget_left = (max(0, Decimal(".05") - decimal(risk["risk_used"])) * account
+    budget_left = (max(0, Decimal(".05") - risk["risk_used"]) * account
                    if risk["drawdown"] >= .12 - 1e-10 else Decimal("Infinity"))
     for symbol, signal, _ in picks:
         if count >= market["new_limit"] or len(holdings) + count >= 8:

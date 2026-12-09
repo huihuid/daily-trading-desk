@@ -198,6 +198,17 @@ class DeskRulesTest(unittest.TestCase):
         self.assertEqual([r["action"] for r in recs], ["HOLD", "HOLD"])
         self.assertTrue(all("40% group cap" in r["cap_alert"] for r in recs))
 
+    def test_buy_exactly_fits_remaining_drawdown_budget(self):
+        _, history, market = self.management_fixture("S1-SEPA", [100]*51, 0)
+        market.update(ceiling=1, new_limit=3, risk=.00125, gate=None)
+        equity, holdings, risk = inputs({"equity": 10_000, "peak": 12_000, "risk_used": "4.98"})
+        picks = [("PLTR", make_signal("S1-SEPA", "Test", 100, 98), 1)]
+        recs, _, _ = plan(holdings, {"PLTR": history}, picks, market, equity, risk)
+        self.assertEqual([(r["action"], r["change"], r["risk_dollars"]) for r in recs], [("BUY", 1, 2)])
+        self.assertIn("limited by the remaining drawdown risk budget", recs[0]["reason"])
+        exhausted = build_report(self.data, self.day, {"equity": 10_000, "peak": 12_000, "risk_used": "5"})
+        self.assertIn("drawdown loss budget is exhausted", exhausted["market"]["gate"])
+
     def test_monthly_lockout_persists_after_recovery_only_for_breach_month(self):
         dates = sessions(self.data)
         breach = next(d for d in dates if d.startswith("2026-03"))
