@@ -118,10 +118,10 @@ def decode(rows, cutoff):
     return [bars[day] for day in sorted(bars)]
 
 
-def fetch(symbol, cutoff):
+def fetch(symbol, cutoff, *, start=None, limit=610):
     params = urlencode({"assetclass": "etf" if symbol in INDEXES else "stocks",
-                        "fromdate": cutoff - timedelta(days=850), "todate": cutoff,
-                        "limit": 610})
+                        "fromdate": start or cutoff - timedelta(days=850), "todate": cutoff,
+                        "limit": limit})
     url = f"https://api.nasdaq.com/api/quote/{symbol}/historical?{params}"
     try:
         response = subprocess.run(
