@@ -338,6 +338,18 @@ class DeskRulesTest(unittest.TestCase):
         holding, history, market = self.management_fixture("S7-LASTHOUR-ACCUM", [100]*51, 20)
         self.assertEqual(holding_action(holding, history, market)[-1], "S7.time")
 
+    def test_s7_target_accepts_exact_3r_at_the_entry_session_close_or_a_later_high(self):
+        holding, history, market = self.management_fixture("S7-LASTHOUR-ACCUM", [100]*50 + [101.4], 0)
+        holding = replace(holding, entry=100.2, initial_stop=99.8, stop=99.8)
+        result = holding_action(holding, history, market)
+        self.assertEqual(result[-1], "S7.target")
+        self.assertIn("entry-session close", result[3])
+        bar = replace(history.last, open=100.2, high=101.4, low=100, close=100.2)
+        history = History(history.bars[:-1] + [bar])
+        self.assertEqual(holding_action(holding, history, market)[0], "HOLD")
+        holding = replace(holding, opened=history.bars[-2].date)
+        self.assertEqual(holding_action(holding, history, market)[-1], "S7.target")
+
     def test_s8_base_accepts_a_61_session_base_that_meets_measured_move(self):
         _, history, _ = self.management_fixture("S8-WEEKLY-BASE", [104]*131 + [105.5], 1)
         bars = [replace(b, high=b.close, low=103) for b in history.bars]

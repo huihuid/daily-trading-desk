@@ -218,8 +218,12 @@ def holding_action(holding, h, market):
     if partial_day is not None and not (holding.trimmed or (partial_due and holding.shares < 2)):
         trail = None
     if prefix == "S7":
-        if age and day.high >= entry + 3*r:
-            return "EXIT", 0, stop, "S7.target: session high reached the 3R target.", "S7.target"
+        exact_entry = decimal(entry)
+        target_price = exact_entry + 3 * (exact_entry - decimal(holding.initial_stop))
+        observed_price = decimal(day.high if age else day.close)
+        if observed_price >= target_price:
+            observation = "session high" if age else "entry-session close"
+            return "EXIT", 0, stop, f"S7.target: {observation} reached the 3R target.", "S7.target"
         if age >= 20:
             return "EXIT", 0, stop, "S7.time: 20-session time stop reached.", "S7.time"
     if prefix == "S9b" and market["regime"] != "Confirmed Uptrend":
