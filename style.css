@@ -59,7 +59,8 @@ section { margin-top: 30px; scroll-margin-top: 18px; }
 .section-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 12px; }
 .section-head h2 { font-size: clamp(1.5rem, 3vw, 2rem); line-height: 1.2; margin-top: 4px; }
 .rule { color: #b7d9ff; border: 1px solid #314865; background: #172b41; white-space: nowrap; }
-a.rule:hover { border-color: var(--accent); }
+.strategy-link { color: #b7d9ff; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
+.strategy-link:hover { color: var(--accent); }
 .panel, .empty { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 .market-layout { display: grid; gap: 12px; grid-template-columns: 1.17fr 1fr; }
 .regime, .index-panel { padding: 17px 19px; }
@@ -68,6 +69,8 @@ a.rule:hover { border-color: var(--accent); }
 .regime h3 { margin-top: 9px; font-size: clamp(1.5rem, 4vw, 2rem); }
 .regime h3 i { width: 10px; height: 10px; margin-right: 10px; }
 .regime p { color: var(--muted); margin: 6px 0 17px; font-size: 13px; }
+.market-drivers { margin: 0 0 15px; padding-left: 18px; font-size: 13px; line-height: 1.55; }
+.index-key { margin: 10px 0 0; }
 .stats { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--line); padding-top: 13px; gap: 8px; }
 .stats span { display: block; color: var(--muted); font: 650 10px var(--mono); letter-spacing: .035em; }
 .stats strong { display: block; font: 650 21px var(--mono); margin-top: 4px; }
@@ -83,6 +86,8 @@ a.rule:hover { border-color: var(--accent); }
 .tape b { color: var(--text); }
 .intro, .muted { color: var(--muted); font-size: 13px; }
 .intro { margin: -4px 0 13px; }
+.intro + .intro { margin-top: 0; }
+.status-key a { color: #b7d9ff; text-decoration: underline; }
 .risk-note { margin: 8px 0 0; }
 .good { color: var(--accent); }
 .caution { color: #ffd68f; }
@@ -107,7 +112,7 @@ td strong { font: 750 14px var(--mono); }
 .position { padding: 15px; }
 .position-head, .holding-head, .dialog-head, .dialog-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .position-head h3 { font: 750 19px var(--mono); }
-.position .rule { margin-top: 9px; }
+.attribution { display: grid; gap: 3px; margin-top: 9px; font-size: 13px; }
 .position p { color: var(--muted); line-height: 1.45; font-size: 12px; min-height: 3em; }
 dl { margin: 12px 0 0; border-top: 1px solid var(--line); padding: 9px 0 0; }
 dl div { display: flex; justify-content: space-between; gap: 5px; margin: 6px 0; font-size: 11px; }
@@ -116,7 +121,9 @@ dd { margin: 0; font: 11px var(--mono); text-align: right; }
 .playbook { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 11px 12px; margin-bottom: 7px; }
 .playbook summary strong { margin-left: 7px; font-size: 13px; }
 .playbook summary .caption { float: right; padding-top: 5px; }
-.playbook p { color: var(--muted); margin: 9px 0 2px; padding-left: 16px; font-size: 13px; }
+.playbook-body { padding: 0 0 2px 16px; max-width: 95ch; }
+.playbook-body p { color: var(--muted); margin: 9px 0 2px; font-size: 13px; line-height: 1.55; }
+.playbook-body b, .status-key strong { color: var(--text); }
 .empty, .loading, .notice { padding: 16px; color: var(--muted); font-size: 13px; }
 .notice { border: 1px solid #77574a; background: #362627; color: #ffd1bb; border-radius: 8px; }
 footer { border-top: 1px solid var(--line); padding: 18px 0 26px; margin-top: 27px; color: var(--muted); font: 11px/1.7 var(--mono); }
