@@ -392,13 +392,19 @@ class DeskRulesTest(unittest.TestCase):
     def test_r3_filters_weak_rr_and_uses_s11_specific_drawdown_risk_ceiling(self):
         histories = {"NVDA": History(self.data.bars["NVDA"])}
         equity = 100_000
-        market = {"regime": "Confirmed Uptrend", "ceiling": 1, "gate": None, "new_limit": 3, "risk": .0025}
-        _, _, risk = inputs({"equity": equity, "peak": equity / .92, "pilot": False})
         weak = make_signal("S11-THEME-POSITION", "test", 100, 99, target=103)
         strong = replace(weak, target=104)
-        self.assertEqual(plan({}, histories, [("NVDA", weak, 1)], market, equity, risk)[0], [])
-        rec, = plan({}, histories, [("NVDA", strong, 1)], market, equity, risk)[0]
-        self.assertEqual(rec["risk_dollars"], 150)
+        for drawdown, expected in ((0, 300), (.08, 150), (.12, 75)):
+            with self.subTest(drawdown=drawdown):
+                _, _, risk = inputs({"equity": equity, "peak": equity / (1 - drawdown), "pilot": False})
+                indexes = {s: History(self.data.bars[s]) for s in ("SPY", "QQQ")}
+                bullish = {s: histories["NVDA"] for s in self.data.bars if s not in indexes}
+                picks = [(s, strong, 1) for s in ("NVDA", "AMD", "AVGO")]
+                market = outlook(indexes, bullish, picks, risk)
+                self.assertEqual(market["base_risk"], .005)
+                self.assertEqual(plan({}, histories, [("NVDA", weak, 1)], market, equity, risk)[0], [])
+                rec, = plan({}, histories, [("NVDA", strong, 1)], market, equity, risk)[0]
+                self.assertEqual(rec["risk_dollars"], expected)
 
     def test_invalid_portfolio_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Account equity"):
