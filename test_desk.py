@@ -1,12 +1,14 @@
 from dataclasses import replace
 from datetime import date
 import json
+import socket
 from threading import Thread
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from app import DeskServer, sample_portfolio
+from app import DeskServer, Handler, sample_portfolio
 from desk import build_report, history_as_of, holding_action, index_state, inputs, suggested_shares
 from market_data import Bar, MarketData, decode, demo_market, sessions
 from strategies import History, make_signal
@@ -111,6 +113,20 @@ class DeskRulesTest(unittest.TestCase):
 
 
 class DemoHTTPTest(unittest.TestCase):
+    def test_incomplete_request_body_times_out(self):
+        with patch.object(Handler, "timeout", .05), DeskServer(("127.0.0.1", 0), True) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with socket.create_connection(server.server_address, timeout=2) as client:
+                    client.sendall(b"POST /api/report HTTP/1.1\r\nHost: localhost\r\n"
+                                   b"Content-Type: application/json\r\nContent-Length: 25\r\n\r\n{")
+                    self.assertEqual(client.recv(1), b"")
+            finally:
+                server.shutdown()
+                server.loader.shutdown()
+                thread.join()
+
     def test_page_config_report_and_input_error(self):
         with DeskServer(("127.0.0.1", 0), True) as server:
             thread = Thread(target=server.serve_forever, daemon=True)

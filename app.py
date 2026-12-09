@@ -58,6 +58,8 @@ class DeskServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 5
+
     def send_content(self, payload, content_type, status=200):
         self.send_response(status)
         self.send_header("Content-Type", f"{content_type}; charset=utf-8")
