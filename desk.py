@@ -210,8 +210,11 @@ def holding_action(holding, h, market):
             fraction, reason = 1/3, "S4.trim: extended above both SMA10 and the 10-week proxy."
         if prefix == "S5" and gain >= 3:
             fraction, reason = 1/3, "S5.exit: take a partial at 3R."
-        if prefix == "S8" and (h.c >= entry * 1.2 or (h.c >= entry * 1.15 and h.c < h.sma(10))):
-            fraction, reason = .75, "S8.exit: reduce to a runner after the gain/MA threshold."
+        if prefix == "S8":
+            threshold = entry * 1.15
+            if h.c >= entry * 1.2 or (h.c < h.sma(10) and (h.c >= threshold or any(
+                    b.high >= threshold for b in h.bars[:-1] if b.date > holding.opened))):
+                fraction, reason = .75, "S8.exit: reduce to a runner after the gain/MA threshold."
         if prefix == "S9" and gain >= 2:
             fraction, reason = 1/3, "S9.freeroll: take one third at 2R and move stop to breakeven."
         elif prefix == "S9" and gain > 0 and h.c > h.interval(252)[0] and day.volume < h.adv(50):

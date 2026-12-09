@@ -138,6 +138,12 @@ class DeskRulesTest(unittest.TestCase):
                     self.assertIn(f"day {age} partial", reason)
                     self.assertNotIn("breakeven", reason)
 
+    def test_weekly_base_trim_uses_post_entry_peak(self):
+        holding, history, market = self.management_fixture("S8-WEEKLY-BASE", [96]*40 + [111]*8 + [114.5, 105], 3)
+        self.assertEqual(holding_action(holding, history, market)[:2], ("TRIM", 7))
+        later_entry = replace(holding, opened=history.bars[-2].date)
+        self.assertEqual(holding_action(later_entry, history, market)[0], "HOLD")
+
     def test_invalid_portfolio_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Account equity"):
             inputs({"equity": "nan"})
