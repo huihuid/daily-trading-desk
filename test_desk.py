@@ -64,6 +64,7 @@ class DeskRulesTest(unittest.TestCase):
         self.assertEqual(len(signals), 1)
         signal = signals[0]
         self.assertTrue(signal["triggered"])
+        self.assertIn("Closed above the pivot", signal["reason"])
         bars = self.data.bars["PLTR"]
         self.assertGreater(signal["entry"], max(b.high for b in bars[-11:-1]))
         self.assertEqual(signal["stop"], min(b.low for b in bars[-11:-1]))
@@ -71,12 +72,15 @@ class DeskRulesTest(unittest.TestCase):
         report = build_report(MarketData(without_volume, "test", ""), self.day, {})
         signal = next(v for v in report["watch"] if v["symbol"] == "PLTR" and v["strategy"] == "S1-SEPA")
         self.assertFalse(signal["triggered"])
+        self.assertIn(f'Needs a close above ${signal["entry"]:.2f}', signal["reason"])
+        self.assertIn("1.4× average volume", signal["reason"])
 
     def test_episodic_pivot_is_watch_only_never_a_buy(self):
         r = build_report(self.data, self.day, {})
         gap = next(v for v in r["watch"] if v["symbol"] == "COIN" and v["strategy"] == "S3-EP")
         self.assertTrue(gap["watch_only"])
         self.assertFalse(gap["triggered"])
+        self.assertIn("News and early trading still need confirmation", gap["reason"])
         self.assertNotIn("COIN", [v["symbol"] for v in r["positions"]])
 
     def test_episodic_watch_retains_wide_day_low_stop(self):
@@ -103,6 +107,22 @@ class DeskRulesTest(unittest.TestCase):
         self.assertLessEqual(buy["risk_dollars"], report["market"]["risk"] * report["equity"])
         self.assertLessEqual(buy["weight"], .20)
         self.assertEqual(buy["target"], int(buy["target"]))
+
+    def test_market_outlook_explains_the_active_regime_and_setup_limit(self):
+        market = build_report(self.data, self.day, {})["market"]
+        self.assertEqual((market["regime"], market["setups"], market["ceiling"]),
+                         ("Confirmed Uptrend", 2, .60))
+        self.assertTrue(any("Only 2 stocks triggered" in reason for reason in market["drivers"]))
+        for distribution, regime, evidence in (
+                (4, "Uptrend Under Pressure", "4 selling days"),
+                (5, "Correction", "5 selling days")):
+            with self.subTest(regime=regime):
+                states = dict(market["indexes"])
+                states["SPY"] = dict(states["SPY"], distribution=[self.day] * distribution)
+                with patch("desk.index_state", side_effect=states.values()):
+                    result = build_report(self.data, self.day, {})["market"]
+                self.assertEqual(result["regime"], regime)
+                self.assertTrue(any(evidence in reason for reason in result["drivers"]))
 
     def test_higher_equity_changes_shares_and_month_breaker_blocks_buys(self):
         report = build_report(self.data, self.day, {"equity": 80_000})

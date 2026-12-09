@@ -47,17 +47,32 @@
       </section>
       <section id="watchlist">
         <div class="section-head"><div><span class="eyebrow">02 / RANKED WATCHLIST</span><h2>Find the leaders</h2></div><span class="caption" id="watchCount"></span></div>
-        <p class="intro">Close-confirmed signals are research candidates, not fills. A setup or watch-only flag is not a buy.</p>
+        <p class="intro">Each row is one stock and strategy, so a stock can appear more than once. Open the strategy to learn the rule behind its evidence.</p>
+        <p class="intro status-key"><strong>Triggered:</strong> the daily entry rule passed; portfolio checks still apply.
+          <strong>Setup:</strong> the pattern qualified, but the entry rule did not pass.
+          <strong>Watch only:</strong> daily data cannot confirm the trade, so it never becomes a buy plan.
+          <a href="#glossary">What do RS, score and R mean?</a></p>
         <div id="watch"></div>
       </section>
       <section id="positions">
         <div class="section-head"><div><span class="eyebrow">03 / PORTFOLIO PLAN</span><h2>Make the risk explicit</h2></div><span class="rule">R3 · R4</span></div>
         <p class="intro" id="portfolioSummary"></p>
+        <p class="intro">New buy plans name the strategy that produced the signal. For existing holdings, the entry strategy is the playbook selected for that holding; shared rules like an active stop or market weakness can override it.</p>
         <div id="recs"></div>
       </section>
       <section id="rules">
         <div class="section-head"><div><span class="eyebrow">04 / STRATEGY RULEBOOK</span><h2>Learn the playbooks</h2></div><span class="rule">V1 / DAILY</span></div>
-        <p class="intro">These are testable translations of published methods, not a recreation of any trader’s results.</p>
+        <p class="intro">Start with what each trader looks for, then compare it with the desk’s daily rules. A daily proxy approximates a setup with daily prices and volume; it does not recreate the trader’s full method or results.</p>
+        <details id="glossary" class="playbook">
+          <summary><strong>Glossary &amp; worked example</strong></summary>
+          <div class="playbook-body">
+            <p><b>Base, pivot and breakout:</b> A base is a period of relatively contained prices. The pivot is a price level to clear, often the top of the base. A breakout is a move above that level.</p>
+            <p><b>Moving averages:</b> A simple moving average (SMA) weights recent closes equally. An exponential moving average (EMA) gives recent closes more weight. The number is the time window in trading sessions.</p>
+            <p><b>Volume and price range:</b> ADV50 is average daily share volume over 50 sessions; ADV$ is average daily dollars traded. ADR is average daily high-to-low range as a percentage. ATR also accounts for gaps from the previous close.</p>
+            <p><b>Relative strength (RS) and score:</b> RS is a percentile rank against other eligible stocks, based on weighted past returns. Watchlist score also weighs reward to risk, whether the signal triggered and how the stock’s group performed. It is not a probability of profit.</p>
+            <p><b>Reference, stop, target and R:</b> The reference is a planning price, not a fill. If it’s $50 and the stop is $48, the planned risk (1R) is $2 per share. A $56 target is $6 above the reference, or 3R. Targets and stops are not guaranteed execution prices.</p>
+          </div>
+        </details>
         <div id="rulesList"></div>
       </section>
     </div>
