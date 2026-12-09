@@ -473,6 +473,14 @@ class DeskRulesTest(unittest.TestCase):
             self.assertEqual(actual["regime"], expected, prefix[-1].date)
             self.assertEqual(actual["indexes"]["SPY"]["follow_through"],
                              prefix[-1].date if offset == -1 else None)
+            self.assertEqual(actual["indexes"]["QQQ"]["follow_through"],
+                             prefix[-1].date if offset == -1 else None)
+        for failed, active in (("SPY", "QQQ"), ("QQQ", "SPY")):
+            indexes = {failed: History(bars), active: History([*bars[:-1], replace(bars[-1], low=86)])}
+            actual = outlook({s: indexes[s] for s in ("SPY", "QQQ")}, {}, [], risk)
+            self.assertEqual(actual["regime"], "Uptrend Under Pressure")
+            self.assertIsNone(actual["indexes"][failed]["follow_through"])
+            self.assertEqual(actual["indexes"][active]["follow_through"], bars[-2].date)
         premature = replace(bars[-3], low=84)
         unchanged_volume = replace(bars[-2], volume=bars[-3].volume)
         for before, candidate in ((premature, bars[-2]), (bars[-3], unchanged_volume)):

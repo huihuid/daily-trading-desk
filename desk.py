@@ -115,11 +115,12 @@ def correction_cycle(histories):
     timelines = {s: index_timeline(h) for s, h in histories}
     previous = set()
     lows, starts = {}, {}
-    correction, recovery = False, None
+    correction, recoveries = False, {}
     for day in sorted({day for timeline in timelines.values() for day in timeline}):
         rows = {s: timeline[day] for s, timeline in timelines.items() if day in timeline}
-        if recovery and recovery[0] in rows and rows[recovery[0]][2].low < recovery[2]:
-            recovery = None
+        for s, (_, _, bar, _, _, _) in rows.items():
+            if s in recoveries and bar.low < recoveries[s][1]:
+                del recoveries[s]
         if len(rows) != len(timelines):
             if correction:
                 for s, (_, _, bar, _, _, _) in rows.items():
@@ -129,8 +130,9 @@ def correction_cycle(histories):
             continue
         flags = correction_flags(rows)
         new_selling = any((s, "distribution") in flags and row[3][-1] == day for s, row in rows.items())
-        if not correction and flags and (not recovery or flags - previous or new_selling):
-            correction, recovery = True, None
+        if not correction and flags and (not recoveries or flags - previous or new_selling):
+            correction = True
+            recoveries.clear()
             lows = {s: row[2].low for s, row in rows.items()}
             starts = {}
         elif correction:
@@ -142,12 +144,11 @@ def correction_cycle(histories):
                     starts[s] = i
                 elif (s in starts and i - starts[s] >= 3
                       and bar.close >= prev.close * 1.0125 and bar.volume > prev.volume):
-                    correction, recovery = False, (s, day, lows[s])
-                    break
-        if not flags:
+                    recoveries[s] = day, lows[s]
+        if recoveries or not flags:
             correction = False
         previous = flags
-    return recovery
+    return recoveries
 
 
 def index_state(h):
@@ -164,7 +165,7 @@ def index_state(h):
 
 def outlook(indexes, universe, picks, risk):
     states = {s: index_state(h) for s, h in indexes.items()}
-    recovery = correction_cycle(tuple(indexes.items()))
+    recoveries = correction_cycle(tuple(indexes.items()))
     width = len(universe)
     breadth = sum(h.c > h.sma(50) for h in universe.values()) / width if width else 0
     highs = sum(h.last.high >= h.interval(252)[0] for h in universe.values())
@@ -187,9 +188,9 @@ def outlook(indexes, universe, picks, risk):
         pressure.append("Fewer than half of eligible stocks closed above their 50-session average.")
     if not all(s["trend"] for s in states.values()):
         pressure.append("At least one index did not pass the trend check.")
-    if recovery:
-        symbol, day, _ = recovery
+    for symbol, (day, _) in recoveries.items():
         states[symbol]["follow_through"] = day
+    if recoveries:
         correction = []
     if correction:
         regime, ceiling, count, budget = "Correction", .20, 1, .0015
@@ -211,8 +212,8 @@ def outlook(indexes, universe, picks, risk):
             ceiling, count, budget = 1, 3, .005
             drivers.append(f"{setups} stocks triggered, meeting the threshold of 3.")
             summary = "The trend and number of entry signals support the desk’s highest exposure ceiling."
-    if recovery:
-        drivers.insert(0, f"{symbol} confirmed a rally on {day}, ending the prior correction.")
+    drivers[:0] = [f"{symbol} confirmed a rally on {day}, ending the prior correction."
+                   for symbol, (day, _) in recoveries.items()]
     multiplier, gate, notes = 1, None, []
     if len(universe) < len(SECTOR) // 2:
         gate = "R1: fewer than half of the configured symbols meet the history and liquidity filters."
