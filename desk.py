@@ -4,6 +4,7 @@ from bisect import bisect_right
 from dataclasses import dataclass, asdict
 from datetime import date
 from decimal import Decimal
+from functools import lru_cache
 from math import ceil, isfinite
 
 from market_data import INDEXES, SECTOR
@@ -83,37 +84,87 @@ def inputs(raw):
     }
 
 
-def index_state(h):
-    bars = h.bars
-    distribution = [b.date for p, b in zip(bars[-26:-1], bars[-25:])
-                    if b.close <= p.close * .998 and b.volume > p.volume]
-    low = rally_day = 0
-    follow_through = None
-    for i in range(len(bars) - 35, len(bars)):
-        b, prev = bars[i], bars[i-1]
-        if not rally_day or b.low < low:
-            low, rally_day, follow_through = b.low, i, None
-        if i == rally_day and b.close <= prev.close:
-            rally_day = i
-            low = b.low
-        if i > rally_day and bars[rally_day].close <= bars[rally_day-1].close:
-            if b.close > prev.close:
-                rally_day = i
+@lru_cache(maxsize=len(INDEXES))
+def index_timeline(h):
+    active = []
+    timeline = {}
+    for i, (prev, bar) in enumerate(zip(h.bars, h.bars[1:]), 1):
+        active = [(j, day, close) for j, day, close in active
+                  if i - j < 25 and bar.close < close * 1.05]
+        if bar.close <= prev.close * .998 and bar.volume > prev.volume:
+            active.append((i, bar.date, bar.close))
+        if i >= 199:
+            timeline[bar.date] = (
+                i, prev, bar, tuple(day for _, day, _ in active),
+                bar.close < sum(h.closes[i-49:i+1]) / 50,
+                bar.close < sum(h.closes[i-199:i+1]) / 200,
+            )
+    return timeline
+
+
+def correction_flags(rows):
+    flags = {s for s, (_, _, _, _, _, below200) in rows.items() if below200}
+    if all(row[4] for row in rows.values()):
+        flags.add("below50")
+    flags.update((s, "distribution") for s, row in rows.items() if len(row[3]) >= 5)
+    return flags
+
+
+@lru_cache(maxsize=1)
+def correction_cycle(histories):
+    timelines = {s: index_timeline(h) for s, h in histories}
+    previous = set()
+    lows, starts = {}, {}
+    correction, recovery = False, None
+    for day in sorted({day for timeline in timelines.values() for day in timeline}):
+        rows = {s: timeline[day] for s, timeline in timelines.items() if day in timeline}
+        if recovery and recovery[0] in rows and rows[recovery[0]][2].low < recovery[2]:
+            recovery = None
+        if len(rows) != len(timelines):
+            if correction:
+                for s, (_, _, bar, _, _, _) in rows.items():
+                    if bar.low < lows[s]:
+                        lows[s] = bar.low
+                        starts.pop(s, None)
             continue
-        if i - rally_day >= 3 and b.close >= prev.close * 1.015 and b.volume > prev.volume and not follow_through:
-            follow_through = b.date
+        flags = correction_flags(rows)
+        new_selling = any((s, "distribution") in flags and row[3][-1] == day for s, row in rows.items())
+        if not correction and flags and (not recovery or flags - previous or new_selling):
+            correction, recovery = True, None
+            lows = {s: row[2].low for s, row in rows.items()}
+            starts = {}
+        elif correction:
+            for s, (i, prev, bar, _, _, _) in rows.items():
+                if bar.low < lows[s]:
+                    lows[s] = bar.low
+                    starts.pop(s, None)
+                elif s not in starts and bar.close > prev.close:
+                    starts[s] = i
+                elif (s in starts and i - starts[s] >= 3
+                      and bar.close >= prev.close * 1.0125 and bar.volume > prev.volume):
+                    correction, recovery = False, (s, day, lows[s])
+                    break
+        if not flags:
+            correction = False
+        previous = flags
+    return recovery
+
+
+def index_state(h):
+    distribution = list(index_timeline(h)[h.last.date][3])
     return {
         "close": h.c, "sma21": h.sma(21), "sma50": h.sma(50), "sma200": h.sma(200),
         "slope50": h.sma(50) > h.sma(50, -5), "distribution": distribution,
-        "follow_through": follow_through,
+        "follow_through": None,
         "trend": all(h.c > h.sma(n) for n in (21, 50, 200)) and h.sma(50) > h.sma(50, -5),
         "below50": h.c < h.sma(50), "below200": h.c < h.sma(200),
-        "series": [b.close for b in bars[-32:]], "date": h.last.date,
+        "series": h.closes[-32:], "date": h.last.date,
     }
 
 
 def outlook(indexes, universe, picks, risk):
     states = {s: index_state(h) for s, h in indexes.items()}
+    recovery = correction_cycle(tuple(indexes.items()))
     width = len(universe)
     breadth = sum(h.c > h.sma(50) for h in universe.values()) / width if width else 0
     highs = sum(h.last.high >= h.interval(252)[0] for h in universe.values())
@@ -130,12 +181,16 @@ def outlook(indexes, universe, picks, risk):
     if maximum_distribution >= 5:
         correction.append(f"{distribution_index} had {maximum_distribution} selling days in the last 25 sessions (5 or more flags a correction).")
     pressure = []
-    if maximum_distribution == 4:
-        pressure.append(f"{distribution_index} had 4 selling days in the last 25 sessions.")
+    if maximum_distribution >= 4:
+        pressure.append(f"{distribution_index} had {maximum_distribution} selling days in the last 25 sessions.")
     if breadth < .50:
         pressure.append("Fewer than half of eligible stocks closed above their 50-session average.")
     if not all(s["trend"] for s in states.values()):
         pressure.append("At least one index did not pass the trend check.")
+    if recovery:
+        symbol, day, _ = recovery
+        states[symbol]["follow_through"] = day
+        correction = []
     if correction:
         regime, ceiling, count, budget = "Correction", .20, 1, .0015
         drivers = correction
@@ -156,6 +211,8 @@ def outlook(indexes, universe, picks, risk):
             ceiling, count, budget = 1, 3, .005
             drivers.append(f"{setups} stocks triggered, meeting the threshold of 3.")
             summary = "The trend and number of entry signals support the desk’s highest exposure ceiling."
+    if recovery:
+        drivers.insert(0, f"{symbol} confirmed a rally on {day}, ending the prior correction.")
     multiplier, gate, notes = 1, None, []
     if len(universe) < len(SECTOR) // 2:
         gate = "R1: fewer than half of the configured symbols meet the history and liquidity filters."

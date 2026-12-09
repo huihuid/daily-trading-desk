@@ -30,6 +30,8 @@ class BacktestTest(TestCase):
                 with urlopen(base + "/api/backtest?mode=demo", timeout=3) as response:
                     result = json.load(response)
                 self.assertEqual(result["source"], "Nasdaq historical daily OHLCV")
+                self.assertEqual((result["core_overlay"]["spy_weight"], result["core_overlay"]["s5_weight"]),
+                                 (.80, .20))
                 self.assertEqual({row["id"] for row in result["strategies"]}, set(RULES))
             finally:
                 server.shutdown()
@@ -200,7 +202,8 @@ class BacktestTest(TestCase):
         bars = [bar(warmup), bar(days[0]), bar(days[1], close=120)]
         data = MarketData({"SPY": bars, "QQQ": bars + [bar(missing)]}, "fixture", "")
         session = {}, {}, dict.fromkeys(SECTOR), []
-        market = {"base_risk": .01, "ceiling": 1, "gate": "test", "month_lock_date": None}
+        market = {"base_risk": .01, "ceiling": 1, "gate": "test", "month_lock_date": None,
+                  "regime": "Correction"}
         with (patch("backtest.scoring_window", return_value=(warmup, days)),
               patch("backtest.session_inputs", return_value=session),
               patch("backtest.outlook", return_value=market)):
@@ -208,6 +211,9 @@ class BacktestTest(TestCase):
         self.assertAlmostEqual(result["benchmark"]["total_return"], 1.2 * (1 - SLIPPAGE) / (1 + SLIPPAGE) - 1)
         self.assertEqual(result["missing_index_sessions"], [missing])
         self.assertEqual(result["sessions"], 3)
+        self.assertEqual(result["correction_sessions"], 2)
+        self.assertEqual(result["core_overlay"]["s5_weight"], .20)
+        self.assertAlmostEqual(result["core_overlay"]["total_return"], result["benchmark"]["total_return"] * .80)
         self.assertEqual({row["id"] for row in result["strategies"]}, set(RULES))
         for row in result["strategies"]:
             if row["id"] in NOT_TESTED:
@@ -218,3 +224,32 @@ class BacktestTest(TestCase):
                 self.assertEqual(row["trades"], 0)
                 self.assertIsNone(row["expectancy"])
                 self.assertAlmostEqual(row["vs_spy"], -result["benchmark"]["total_return"])
+
+    def test_core_and_overlay_have_separate_capital_and_overlay_only_trade_stats(self):
+        warmup, first, last = "2024-12-31", "2025-01-02", "2025-01-03"
+        data = MarketData({
+            "SPY": [bar(warmup), bar(first), bar(last, close=110)],
+            "QQQ": [bar(warmup), bar(first), bar(last, close=105)],
+            "NVDA": [bar(first, low=99), bar(last, low=99, close=105)],
+        }, "fixture", "")
+        strategy = "S5-PULLBACK-RECLAIM"
+        history = History([bar(warmup)] * 253)
+        signal = Signal(strategy, "test", 100, 98, 112, triggered=True)
+        session = {}, {"NVDA": history}, dict.fromkeys(SECTOR), [("NVDA", signal, 100)]
+        market = {"regime": "Confirmed Uptrend", "ceiling": 1, "new_limit": 3, "risk": .005,
+                  "base_risk": .01, "gate": None, "month_lock_date": None}
+        with (patch("backtest.scoring_window", return_value=(warmup, [first, last])),
+              patch("backtest.session_inputs", return_value=session),
+              patch("backtest.outlook", return_value=market)):
+            result = run(data, date.fromisoformat(last))
+        overlay = result["core_overlay"]
+        entry = 100 * (1 + SLIPPAGE)
+        exit_price = 105 * (1 - SLIPPAGE)
+        sleeve = INITIAL * .20
+        shares = min(int(sleeve * .005 / (entry - signal.stop)), int(sleeve * .20 / entry))
+        self.assertEqual(overlay["trades"], 1)
+        self.assertEqual(overlay["win_rate"], 1)
+        self.assertAlmostEqual(overlay["expectancy"], exit_price / entry - 1)
+        self.assertAlmostEqual(overlay["total_return"],
+                               result["benchmark"]["total_return"] * .80 + shares * (exit_price - entry) / INITIAL)
+        self.assertAlmostEqual(overlay["vs_spy"], overlay["total_return"] - result["benchmark"]["total_return"])

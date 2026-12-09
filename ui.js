@@ -167,7 +167,7 @@ function drawMarket() {
         ${[21, 50, 200].map(n => `${v.close > v["sma" + n] ? "above" : v.close < v["sma" + n] ? "below" : "at"} ${n}-day`).join(", ")}
         averages; 50-day average ${v.slope50 ? "rose" : "did not rise"} over five sessions.</small>
       <small>${v.distribution.length} selling days in 25 sessions</small>
-      <small>Rally follow-through: ${v.follow_through ? esc(v.follow_through) : "none in 35 sessions"} (context only)</small></div>
+      <small>Active rally follow-through: ${v.follow_through ? esc(v.follow_through) : "none"}</small></div>
       ${spark(v.series)}
     </div>`).join("");
   const state = m.regime === "Correction" ? "warning" : m.regime.includes("Pressure") ? "caution" : "good";

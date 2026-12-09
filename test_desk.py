@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import json
 from pathlib import Path
 from shutil import which
@@ -443,6 +443,64 @@ class DeskRulesTest(unittest.TestCase):
         state = index_state(History(bars))
         self.assertEqual(state["distribution"], [self.day])
         self.assertEqual(len(state["series"]), 32)
+
+    def test_distribution_expires_at_25_sessions_or_after_five_percent_recovery(self):
+        bars = [Bar((date(2023, 1, 1) + timedelta(days=i)).isoformat(), c, c, c, c, v)
+                for i, (c, v) in enumerate([(100, 10)] * 253 + [(99, 11)] + [(99, 10)] * 25)]
+        selling_day = bars[253].date
+        self.assertEqual(index_state(History(bars[:-1]))["distribution"], [selling_day])
+        self.assertEqual(index_state(History(bars))["distribution"], [])
+        recovery_close = 99 * 1.05
+        bars[254] = replace(bars[254], open=recovery_close, high=recovery_close,
+                            low=recovery_close, close=recovery_close)
+        self.assertEqual(index_state(History(bars[:255]))["distribution"], [])
+        self.assertNotIn(selling_day, index_state(History(bars[:256]))["distribution"])
+
+    def test_follow_through_clears_correction_on_day_four_and_rally_low_can_fail(self):
+        prices = [(90 + i * .1, 89 + i * .1, 10) for i in range(253)]
+        prices.extend([(90, 85, 10), (91, 90, 10), (92.5, 90, 20), (92, 90, 10),
+                       (93.3, 90, 20), (88, 84, 10)])
+        bars = [Bar((date(2023, 1, 1) + timedelta(days=i)).isoformat(), c, c, low, c, v)
+                for i, (c, low, v) in enumerate(prices)]
+        _, _, risk = inputs({})
+        for offset, expected in ((-3, "Correction"), (-2, "Correction"),
+                                 (-1, "Uptrend Under Pressure"), (None, "Correction")):
+            prefix = bars[:offset]
+            clipped = History(prefix)
+            as_of = history_as_of(bars, prefix[-1].date, 253)
+            actual = outlook(dict.fromkeys(("SPY", "QQQ"), as_of), {}, [], risk)
+            self.assertEqual(actual, outlook(dict.fromkeys(("SPY", "QQQ"), clipped), {}, [], risk))
+            self.assertEqual(actual["regime"], expected, prefix[-1].date)
+            self.assertEqual(actual["indexes"]["SPY"]["follow_through"],
+                             prefix[-1].date if offset == -1 else None)
+        premature = replace(bars[-3], low=84)
+        unchanged_volume = replace(bars[-2], volume=bars[-3].volume)
+        for before, candidate in ((premature, bars[-2]), (bars[-3], unchanged_volume)):
+            history = History([*bars[:-3], before, candidate])
+            actual = outlook(dict.fromkeys(("SPY", "QQQ"), history), {}, [], risk)
+            self.assertEqual(actual["regime"], "Correction")
+            self.assertIsNone(actual["indexes"]["SPY"]["follow_through"])
+        indexes = {"SPY": History([*bars[:-3], unchanged_volume]),
+                   "QQQ": History([*bars[:-3], premature, bars[-2]])}
+        self.assertEqual(outlook(indexes, {}, [], risk)["regime"], "Correction")
+
+    def test_follow_through_can_clear_into_confirmed_uptrend(self):
+        prices = [(90 + i * .1, 10) for i in range(253)]
+        price = prices[-1][0]
+        for i in range(5):
+            price *= .997
+            prices.append((price, 11 + i))
+        prices.extend([(price * 1.002, 10), (price * 1.005, 10), (price * 1.01, 10),
+                       (price * 1.08, 20)])
+        bars = [Bar((date(2023, 1, 1) + timedelta(days=i)).isoformat(), c, c, c - .5, c, v)
+                for i, (c, v) in enumerate(prices)]
+        _, _, risk = inputs({})
+        before, after = (History(bars[:stop]) for stop in (-1, None))
+        self.assertEqual(outlook(dict.fromkeys(("SPY", "QQQ"), before), {"NVDA": before}, [], risk)["regime"],
+                         "Correction")
+        recovered = outlook(dict.fromkeys(("SPY", "QQQ"), after), {"NVDA": after}, [], risk)
+        self.assertEqual(recovered["regime"], "Confirmed Uptrend")
+        self.assertEqual(recovered["indexes"]["SPY"]["follow_through"], bars[-1].date)
 
     def test_r1_outlook_explains_which_index_triggered_distribution_gate(self):
         indexes = {s: History(self.data.bars[s]) for s in ("SPY", "QQQ")}
