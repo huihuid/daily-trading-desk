@@ -53,3 +53,11 @@ Each report uses only bars dated at or before the selected session. A triggered 
 ```sh
 python3 -m unittest -v
 ```
+
+To include the optional phone layout and keyboard checks, install Playwright
+and Chromium before running the same command:
+
+```sh
+python3 -m pip install playwright
+python3 -m playwright install chromium
+```
