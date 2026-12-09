@@ -155,6 +155,17 @@ class DeskRulesTest(unittest.TestCase):
                     self.assertIn(f"day {age} partial", reason)
                     self.assertNotIn("breakeven", reason)
 
+    def test_single_share_momentum_and_episodic_trails_activate_when_partial_is_due(self):
+        for strategy, age, trail in (("S2-MOMO-BO", 3, "SMA10"), ("S3-EP", 5, "SMA20")):
+            with self.subTest(strategy=strategy):
+                holding, history, market = self.management_fixture(strategy, [100]*50 + [98], age)
+                single = replace(holding, shares=1)
+                earlier = replace(single, opened=history.bars[-age].date)
+                self.assertEqual(holding_action(earlier, history, market)[0], "HOLD")
+                action, shares, _, reason = holding_action(single, history, market)
+                self.assertEqual((action, shares), ("EXIT", 0))
+                self.assertIn(trail, reason)
+
     def test_weekly_base_trim_uses_post_entry_peak(self):
         holding, history, market = self.management_fixture("S8-WEEKLY-BASE", [96]*40 + [111]*8 + [114.5, 105], 3)
         self.assertEqual(holding_action(holding, history, market)[:2], ("TRIM", 7))

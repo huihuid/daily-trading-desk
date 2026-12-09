@@ -170,6 +170,8 @@ def holding_action(holding, h, market):
     gain = (h.c - entry) / r
     age = sum(b.date > holding.opened for b in h.bars)
     prefix = s.split("-")[0]
+    partial_day = {"S2": 3, "S3": 5}.get(prefix)
+    partial_due = partial_day is not None and (gain >= 3 or age >= partial_day)
     if day.date > holding.opened and day.low <= stop:
         reason = f"Low {day.low:.2f} reached active stop {stop:.2f}."
         if day.open < stop:
@@ -183,7 +185,7 @@ def holding_action(holding, h, market):
         "S9": (h.sma(50), "SMA50", day.volume >= h.adv(50) or h.closes[-2] < h.sma(50, -1)),
         "S10": (h.sma(150), "30-week SMA proxy", True), "S11": (0, "", False),
     }.get(prefix)
-    if prefix in {"S2", "S3"} and not holding.trimmed:
+    if partial_day is not None and not (holding.trimmed or (partial_due and holding.shares < 2)):
         trail = None
     if prefix == "S7" and (age >= 20 or h.c >= entry + 3*r):
         return "EXIT", 0, stop, "S7: 3R closing target or 20-session time stop reached."
@@ -199,13 +201,11 @@ def holding_action(holding, h, market):
     if not holding.trimmed:
         if prefix == "S1" and gain >= 3:
             fraction, reason = .5, "S1.exit: scale out half at 3R."
-        if prefix in {"S2", "S3"}:
-            partial_day = 3 if prefix == "S2" else 5
-            if gain >= 3 or age >= partial_day:
-                trigger = "3R" if gain >= 3 else f"day {partial_day}"
-                fraction, reason = 1/3, f"{prefix}.exit: {trigger} partial."
-                if gain > 0:
-                    reason += " Move remaining stop to breakeven."
+        if partial_due:
+            trigger = "3R" if gain >= 3 else f"day {partial_day}"
+            fraction, reason = 1/3, f"{prefix}.exit: {trigger} partial."
+            if gain > 0:
+                reason += " Move remaining stop to breakeven."
         if prefix == "S4" and h.c / h.sma(10) - 1 >= 2 * h.adr() and h.c >= 1.2 * h.sma(50):
             fraction, reason = 1/3, "S4.trim: extended above both SMA10 and the 10-week proxy."
         if prefix == "S5" and gain >= 3:
