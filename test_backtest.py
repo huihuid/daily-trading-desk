@@ -127,6 +127,30 @@ class BacktestTest(TestCase):
                 self.assertEqual(book.positions["NVDA"].holding.shares,
                                  int(equity * budget * .5 / (entry - signal.stop)))
 
+    def test_close_without_indexes_locks_entries_even_after_equity_recovers(self):
+        missing, next_day = "2025-01-06", "2025-01-07"
+        signal = Signal("S1-SEPA", "test", 100, 97, 112, triggered=True)
+        book = Replay()
+        book.cash -= 20_000
+        book.positions["AMD"] = Trade(Holding("AMD", 200, 100, 60, 60, signal.strategy,
+                                              "2025-01-03", False), 20_000)
+        book.execute(missing, 1, {"AMD": bar(missing, 100, 69, 70)})
+        book.close(missing, 1, None, signal.strategy)
+        self.assertEqual(book.curve[-1], 94_000)
+        self.assertEqual(book.month_lock_date, missing)
+        self.assertIsNone(book.pending)
+        book.execute(next_day, 2, {"AMD": bar(next_day)})
+        history = History([bar(next_day)] * 253)
+        indexes = dict.fromkeys(("SPY", "QQQ"), history)
+        session = indexes, {"AMD": history, "NVDA": history}, dict.fromkeys(SECTOR, history), [("NVDA", signal, 100)]
+        book.close(next_day, 2, session, signal.strategy)
+        self.assertEqual(book.curve[-1], INITIAL)
+        self.assertEqual(book.month_lock_date, missing)
+        self.assertEqual(book.pending[1], [])
+        self.assertIn("monthly loss", book.pending[2]["gate"])
+        book.execute("2025-02-03", 3, {})
+        self.assertIsNone(book.month_lock_date)
+
     def test_scoring_window_and_missing_index_session_validation(self):
         start, end = date(2019, 10, 1), date(2026, 12, 8)
         dates = [start + timedelta(days=i) for i in range((end - start).days + 1)]

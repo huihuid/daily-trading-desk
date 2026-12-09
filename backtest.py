@@ -184,12 +184,15 @@ class Replay:
         else:
             self.deep_drawdown = False
             self.deep_count = self.deep_loss = 0
+        month_loss = 1 - equity / self.month_start
+        if not self.month_lock_date and month_loss >= .05 - 1e-10:
+            self.month_lock_date = day
         if final or inputs is None:
             self.pending = None
             return
         indexes, histories, universe, picks = inputs
         risk = {"pilot": self.pilot, "drawdown": drawdown,
-                "month_loss": 1 - equity / self.month_start, "losses": self.losses,
+                "month_loss": month_loss, "losses": self.losses,
                 "cooldown": step - self.fifth_loss if self.fifth_loss is not None else 0,
                 "risk_used": self.deep_loss / equity, "month_lock_date": self.month_lock_date}
         market = outlook(indexes, universe, picks, risk)
