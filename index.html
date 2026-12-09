@@ -36,7 +36,10 @@
     </div>
     <div class="data-bar">
       <div><span class="source" id="source">LOADING DAILY DATA</span><span id="sourceDetail">Fetching completed sessions. You can explore the demo while you wait.</span></div>
-      <button class="button subtle" id="mode">Try offline demo</button>
+      <div>
+        <button class="button subtle" id="refresh" hidden>Retry market data</button>
+        <button class="button subtle" id="mode">Try offline demo</button>
+      </div>
     </div>
     <p class="notice" id="error" role="alert" hidden></p>
     <div id="loading" class="loading" role="status">Preparing the desk…</div>
