@@ -212,9 +212,9 @@ def run(data, cutoff):
     warmup, spy_days = scoring_window(data, cutoff)
     books = {s: Replay() for s in RULES if s not in NOT_TESTED}
     by_date = {s: {b.date: b for b in rows} for s, rows in data.bars.items()}
-    missing_index_sessions = sorted(day for day in by_date["QQQ"]
-                                    if spy_days[0] <= day <= spy_days[-1] and day not in by_date["SPY"])
-    days = sorted([*spy_days, *missing_index_sessions])
+    days = sorted({day for symbol, bars in by_date.items() if symbol in INDEXES or symbol in SECTOR
+                   for day in bars if spy_days[0] <= day <= spy_days[-1]})
+    missing_index_sessions = [day for day in days if any(day not in by_date[s] for s in INDEXES)]
     missing = set(missing_index_sessions)
     minimum_eligible = len(SECTOR)
     eligible_days = 0

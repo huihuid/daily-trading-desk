@@ -138,6 +138,29 @@ class BacktestTest(TestCase):
         with self.assertRaisesRegex(ValueError, "missing index sessions"):
             scoring_window(data, end)
 
+    def test_stock_only_session_executes_queued_buy_and_active_stop(self):
+        warmup, first, missing, last = "2025-01-02", "2025-01-03", "2025-01-06", "2025-01-07"
+        index_bars = [bar(day) for day in (warmup, first, last)]
+        stock_bars = [bar(first), bar(missing, 101, 96), bar(last)]
+        data = MarketData({"SPY": index_bars, "QQQ": index_bars, "NVDA": stock_bars}, "fixture", "")
+        history = History([bar(first)] * 253)
+        signal = Signal("S1-SEPA", "test", 100, 97, 112, triggered=True)
+        session = {}, {"NVDA": history}, dict.fromkeys(SECTOR), [("NVDA", signal, 100)]
+        market = {"regime": "Confirmed Uptrend", "ceiling": 1, "new_limit": 3, "risk": .005,
+                  "base_risk": .01, "gate": None, "month_lock_date": None}
+        with (patch("backtest.scoring_window", return_value=(warmup, [first, last])),
+              patch("backtest.session_inputs", side_effect=[None, session, None]) as session_inputs,
+              patch("backtest.outlook", return_value=market)):
+            result = run(data, date.fromisoformat(last))
+        self.assertEqual([call.args[1] for call in session_inputs.call_args_list], [warmup, first, last])
+        self.assertEqual(result["missing_index_sessions"], [missing])
+        self.assertEqual(result["sessions"], 3)
+        row = next(row for row in result["strategies"] if row["id"] == signal.strategy)
+        entry = 101 * (1 + SLIPPAGE)
+        shares = int(INITIAL * .005 / (entry - signal.stop))
+        self.assertEqual(row["trades"], 1)
+        self.assertAlmostEqual(row["total_return"], shares * (97 * (1 - SLIPPAGE) - entry) / INITIAL)
+
     def test_metrics_and_scoring_coverage(self):
         days = ["2020-01-02", "2025-01-02"]
         score = summarize([100, 120, 90, 110], days, [(20, 100), (-5, 100)])
