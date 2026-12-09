@@ -6,7 +6,8 @@ from unittest.mock import patch
 from urllib.request import urlopen
 
 from app import DeskServer
-from backtest import INITIAL, NOT_TESTED, SLIPPAGE, Replay, run, scoring_window, summarize
+from backtest import INITIAL, NOT_TESTED, SLIPPAGE, Replay, Trade, run, scoring_window, summarize
+from desk import Holding
 from market_data import Bar, MarketData, SECTOR
 from strategies import History, RULES, Signal
 
@@ -96,6 +97,35 @@ class BacktestTest(TestCase):
         self.assertEqual(book.positions, {})
         book.execute(day, 1, {"NVDA": bar(day, low=99)})
         self.assertIn("NVDA", book.positions)
+
+    def test_open_exit_to_cash_restores_pilot_sizing_for_queued_entry(self):
+        day = "2025-01-02"
+        history = History([bar(day)] * 253)
+        scenarios = [
+            ("Confirmed Uptrend", 1, .005, 100, 95, 94, "S1-SEPA"),
+            ("Correction", .20, .0015, 202, 100, 99, "S4-KELL-CYCLE"),
+        ]
+        for regime, ceiling, budget, held, stop, opening, strategy in scenarios:
+            with self.subTest(regime=regime):
+                signal = Signal(strategy, "test", 100, 97, 112, triggered=True, reversal=True)
+                market = {"regime": regime, "ceiling": ceiling, "new_limit": 1,
+                          "risk": budget, "multiplier": 1}
+                risk = {"drawdown": 0, "risk_used": 0}
+                book = Replay()
+                book.pilot = False
+                cost = held * 100
+                book.cash -= cost
+                book.positions["AMD"] = Trade(Holding("AMD", held, 100, stop, stop, strategy,
+                                                      "2024-12-31", False), cost)
+                book.pending = {"NVDA": history}, [("NVDA", signal, 100)], market, risk, {}
+                book.execute(day, 1, {"AMD": bar(day, opening, 92), "NVDA": bar(day, low=99)})
+                entry = 100 * (1 + SLIPPAGE)
+                equity = INITIAL - cost + held * opening * (1 - SLIPPAGE)
+                self.assertEqual(set(book.positions), {"NVDA"})
+                self.assertTrue(book.pilot)
+                self.assertEqual(book.cycle_start, equity)
+                self.assertEqual(book.positions["NVDA"].holding.shares,
+                                 int(equity * budget * .5 / (entry - signal.stop)))
 
     def test_scoring_window_and_missing_index_session_validation(self):
         start, end = date(2019, 10, 1), date(2026, 12, 8)

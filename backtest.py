@@ -117,10 +117,27 @@ class Replay:
         if day[:7] != self.month:
             self.month, self.month_start = day[:7], self.curve[-1]
             self.month_lock_date = None
+        reductions = self.pending[-1] if self.pending else {}
+        available_cash = self.cash
+        for symbol, trade in list(self.positions.items()):
+            bar = bars.get(symbol)
+            if bar is None:
+                continue
+            h = trade.holding
+            if bar.open <= h.stop:
+                self.sell(symbol, step, h.shares, bar.open, h.stop)
+            elif symbol in reductions:
+                row = reductions[symbol]
+                # If the replacement stop is already breached, exit at the open.
+                shares = h.shares if bar.open <= row["stop"] else -row["change"]
+                self.sell(symbol, step, shares, bar.open, row["stop"], trimmed=row["strategy_trim"])
         buys = []
-        reductions = {}
         if self.pending:
-            histories, picks, market, risk, reductions = self.pending
+            histories, picks, market, risk, _ = self.pending
+            if not self.positions and not self.pilot:
+                self.pilot = True
+                market = {**market, "risk": market["risk"] * .5,
+                          "multiplier": market["multiplier"] * .5}
             holdings = {s: t.holding for s, t in self.positions.items()}
             prices = {s: bars[s].open for s in holdings if s in bars}
             equity = self.cash + sum(h.shares * prices[s] for s, h in holdings.items() if s in prices)
@@ -134,19 +151,7 @@ class Replay:
                     continue
                 repriced.append((symbol, replace(signal, entry=entry), score))
             buys = entry_plan(holdings, histories, repriced, market, equity, risk,
-                              prices=prices, cash=self.cash)
-        for symbol, trade in list(self.positions.items()):
-            bar = bars.get(symbol)
-            if bar is None:
-                continue
-            h = trade.holding
-            if bar.open <= h.stop:
-                self.sell(symbol, step, h.shares, bar.open, h.stop)
-            elif symbol in reductions:
-                row = reductions[symbol]
-                # If the replacement stop is already breached, exit at the open.
-                shares = h.shares if bar.open <= row["stop"] else -row["change"]
-                self.sell(symbol, step, shares, bar.open, row["stop"], trimmed=row["strategy_trim"])
+                              prices=prices, cash=available_cash)
         for row in buys:
             s, price, shares = row["symbol"], row["price"], row["target"]
             if not self.positions:
