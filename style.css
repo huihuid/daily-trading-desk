@@ -22,6 +22,8 @@ button:disabled, select:disabled { cursor: default; opacity: .46; }
 a { color: inherit; text-decoration: none; }
 a:hover { color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.skip-link { position: absolute; z-index: 1; top: 8px; left: 8px; transform: translateY(calc(-100% - 14px)); padding: 12px; background: var(--panel-alt); border-radius: 7px; }
+.skip-link:focus { transform: none; }
 p { line-height: 1.6; }
 .shell { width: min(1200px, calc(100% - 64px)); margin: 0 auto; }
 .top { background: #0c1420; border-bottom: 1px solid var(--line); }
@@ -30,6 +32,7 @@ p { line-height: 1.6; }
 .logo { color: #0a1c19; background: var(--accent); border-radius: 8px; display: grid; place-items: center; width: 31px; height: 31px; font-weight: 900; }
 .terminal { color: var(--muted); font: 10px var(--mono); letter-spacing: .05em; }
 nav { display: flex; align-items: center; gap: 24px; color: var(--muted); font-size: 13px; }
+#edit { margin-left: auto; }
 .button, .date-control button, .date-control select {
   color: var(--text); background: var(--panel-alt); border: 1px solid var(--line); border-radius: 7px;
   min-height: 36px; padding: 7px 11px; font-weight: 650; font-size: 13px;
@@ -107,6 +110,7 @@ td:nth-child(2) { width: 41%; }
 td:nth-child(n+3) { white-space: nowrap; }
 td strong { font: 750 14px var(--mono); }
 .rank { color: var(--muted); display: inline-block; min-width: 24px; font: 11px var(--mono); }
+.watch-label { display: none; }
 .show { margin-top: 10px; }
 .positions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 11px; }
 .position { padding: 15px; }
@@ -119,6 +123,7 @@ dl div { display: flex; justify-content: space-between; gap: 5px; margin: 6px 0;
 dt { color: var(--muted); }
 dd { margin: 0; font: 11px var(--mono); text-align: right; }
 .playbook { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 11px 12px; margin-bottom: 7px; }
+.playbook summary { scroll-margin-top: 12px; }
 .playbook summary strong { margin-left: 7px; font-size: 13px; }
 .playbook summary .caption { float: right; padding-top: 5px; }
 .playbook-body { padding: 0 0 2px 16px; max-width: 95ch; }
@@ -145,8 +150,23 @@ dialog::backdrop { background: #050a12d9; }
 .dialog-actions { justify-content: flex-end; margin-top: 13px; }
 @media (max-width: 790px) {
   .shell { width: calc(100% - 36px); }
-  nav { display: none; }
+  .top-inner { flex-wrap: wrap; gap: 4px 8px; padding-top: 10px; }
+  nav { flex: 0 0 100%; justify-content: space-between; gap: 4px; flex-wrap: wrap; }
+  nav a { display: flex; align-items: center; min-height: 44px; padding: 0 4px; }
   .market-layout { grid-template-columns: 1fr; }
+  .table-wrap { overflow: visible; border: 0; }
+  table { display: block; min-width: 0; }
+  thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  tbody { display: grid; gap: 10px; }
+  tbody tr {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+    padding: 13px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel);
+  }
+  td, td:first-child, td:nth-child(2) { width: auto; border: 0; padding: 0; }
+  td:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+  td:nth-child(3) { grid-column: 2; grid-row: 1; justify-self: end; }
+  td:nth-child(n+4) { border-top: 1px solid var(--line); padding-top: 8px; }
+  .watch-label { display: block; margin-bottom: 4px; white-space: normal; }
 }
 @media (max-width: 550px) {
   .terminal { display: none; }
@@ -154,5 +174,18 @@ dialog::backdrop { background: #050a12d9; }
   .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stats strong { font-size: 17px; }
   .data-bar > div { gap: 5px; }
+  .data-bar { flex-direction: column; align-items: flex-start; font-size: 13px; }
+  .button, .date-control button, .date-control select { min-height: 44px; }
+  #close, .date-control button { min-width: 44px; }
+  .controls { max-width: 100%; }
+  .date-control { flex-wrap: wrap; }
+  .date-control select, .fields input:not([type=checkbox]), .fields select { font-size: 16px; }
+  .fields input:not([type=checkbox]), .fields select { min-height: 44px; min-width: 0; }
+  .holding label:has(select), .holding .remove { grid-column: 1 / -1; }
+  .dialog-actions, .holding-head { flex-wrap: wrap; }
+  .strategy-link { display: inline-grid; align-items: center; min-height: 32px; }
   .playbook summary .caption { float: none; display: block; margin-left: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { scroll-behavior: auto; }
 }

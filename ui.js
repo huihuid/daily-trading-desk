@@ -9,7 +9,7 @@ const money = (x) => x == null ? "—" : new Intl.NumberFormat("en-US", {
 const pct = (x, n = 0) => x == null ? "—" : (100 * x).toFixed(n) + "%";
 const shares = (x) => x.toLocaleString("en-US") + (x === 1 ? " share" : " shares");
 const readableDate = (day) => new Intl.DateTimeFormat("en-US", {
-  weekday:"short", month:"short", day:"numeric", year:"numeric", timeZone:"UTC",
+  month:"short", day:"numeric", year:"numeric", timeZone:"UTC",
 }).format(new Date(day + "T00:00:00Z"));
 const keys = ["equity", "peak", "month_start", "losses", "cooldown", "risk_used"];
 const emptyPortfolio = () => ({ equity: 100000, pilot: true, holdings: [] });
@@ -209,17 +209,19 @@ function drawWatch() {
     $("watch").innerHTML = '<div class="empty">No setup met the rules on this session. Use the session selector to explore another day.</div>';
     return;
   }
-  $("watch").innerHTML = `<div class="table-wrap"><table><thead><tr>
-    <th scope="col">Rank / symbol</th><th scope="col">Strategy / why it qualified</th><th scope="col">Status</th>
-    <th scope="col">Reference / stop</th><th scope="col">Target / reward to risk</th></tr></thead><tbody>` +
-    (expanded ? rows : rows.slice(0, 8)).map((v, i) => `<tr>
-      <td><span class="rank">${String(i+1).padStart(2, "0")}</span> <strong>${esc(v.symbol)}</strong>
+  $("watch").innerHTML = `<div class="table-wrap"><table role="table" aria-labelledby="watchlistTitle"><thead role="rowgroup"><tr role="row">
+    <th role="columnheader" scope="col">Rank / symbol</th><th role="columnheader" scope="col">Strategy / why it qualified</th><th role="columnheader" scope="col">Status</th>
+    <th role="columnheader" scope="col">Reference / stop</th><th role="columnheader" scope="col">Target / reward to risk</th></tr></thead><tbody role="rowgroup">` +
+    (expanded ? rows : rows.slice(0, 8)).map((v, i) => `<tr role="row">
+      <td role="cell"><span class="rank">${String(i+1).padStart(2, "0")}</span> <strong>${esc(v.symbol)}</strong>
         <small>${esc(v.group)} · RS percentile ${v.rs} · score ${v.score}</small></td>
-      <td>${ruleLink(v.strategy)}<small>${esc(v.reason)}</small></td>
-      <td><span class="chip ${v.triggered ? "good" : v.watch_only ? "caution" : "neutral"}">
+      <td role="cell">${ruleLink(v.strategy)}<small>${esc(v.reason)}</small></td>
+      <td role="cell"><span class="chip ${v.triggered ? "good" : v.watch_only ? "caution" : "neutral"}">
         ${v.triggered ? "Triggered" : v.watch_only ? "Watch only" : "Setup"}</span></td>
-      <td>${money(v.entry)}<small>${money(v.stop)} stop</small></td>
-      <td>${money(v.target)}<small>${v.rr.toFixed(1)}R</small></td></tr>`).join("") +
+      <td role="cell"><span class="watch-label caption" aria-hidden="true">Reference / stop</span>
+        ${money(v.entry)}<small>${money(v.stop)} stop</small></td>
+      <td role="cell"><span class="watch-label caption" aria-hidden="true">Target / reward to risk</span>
+        ${money(v.target)}<small>${v.rr.toFixed(1)}R</small></td></tr>`).join("") +
     "</tbody></table></div>" + (rows.length > 8 ? '<button class="button subtle show" id="show">' +
       (expanded ? "Show top 8" : "Show all " + rows.length + " setups") + "</button>" : "");
   if ($("show")) $("show").onclick = () => { expanded = !expanded; drawWatch(); $("show").focus(); };
@@ -277,7 +279,7 @@ const playbookIdeas = {
 
 function drawRules() {
   $("rulesList").innerHTML = Object.entries(config.rules).map(([id, [title, status, description]]) => `
-    <details id="rule-${esc(id)}" class="playbook"><summary><span class="rule">${esc(id)}</span>
+    <details class="playbook"><summary id="rule-${esc(id)}"><span class="rule">${esc(id)}</span>
       <strong>${esc(title)}</strong><span class="caption">${esc(status)}</span></summary>
       <div class="playbook-body">
         <p><b>What to look for:</b> ${esc(playbookIdeas[id])}</p>
@@ -299,7 +301,11 @@ function holdingRow(row = {}) {
       '<option' + (s === row.strategy ? " selected" : "") + '>' + esc(s) + '</option>').join("")}</select></label>
     <label class="check"><input name="trimmed" type="checkbox" ${row.trimmed ? "checked" : ""}> Already trimmed</label>
     <button type="button" class="button subtle remove">Remove holding</button></div>`;
-  template.querySelector(".remove").onclick = () => template.remove();
+  template.querySelector(".remove").onclick = () => {
+    const next = template.nextElementSibling;
+    template.remove();
+    (next?.querySelector("input") || $("add")).focus();
+  };
   $("holdings").append(template);
   return template;
 }
@@ -314,8 +320,13 @@ function fillForm(p) {
 }
 
 $("date").onchange = () => { nav(); loadReport(portfolio); };
-$("previous").onclick = () => { $("date").selectedIndex++; $("date").onchange(); };
-$("next").onclick = () => { $("date").selectedIndex--; $("date").onchange(); };
+function stepDate(step, button) {
+  $("date").selectedIndex += step;
+  $("date").onchange();
+  if (button.disabled) $("date").focus();
+}
+$("previous").onclick = () => stepDate(1, $("previous"));
+$("next").onclick = () => stepDate(-1, $("next"));
 $("mode").onclick = () => { sample = !sample; configure(); };
 $("refresh").onclick = () => configure(true);
 $("edit").onclick = () => { fillForm(portfolio); $("portfolio").showModal(); };
@@ -334,9 +345,6 @@ $("form").onsubmit = (event) => {
 };
 document.addEventListener("click", event => {
   const target = event.target.closest("[data-rule], a[href='#glossary']");
-  if (!target) return;
-  const details = target.dataset.rule ? $("rule-" + target.dataset.rule) : $("glossary");
-  details.open = true;
-  requestAnimationFrame(() => details.querySelector("summary").focus({preventScroll: true}));
+  if (target) $(target.hash.slice(1)).parentElement.open = true;
 });
 configure();
