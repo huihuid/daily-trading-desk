@@ -34,9 +34,9 @@ class BrowserTest(unittest.TestCase):
         cls.addClassCleanup(server.shutdown)
 
     @contextmanager
-    def report(self, width):
+    def report(self, width, is_mobile=True):
         with self.browser.new_context(viewport={"width": width, "height": 844},
-                                      is_mobile=width <= 790, has_touch=width <= 790,
+                                      is_mobile=is_mobile, has_touch=is_mobile,
                                       reduced_motion="reduce") as context:
             page = context.new_page()
             page.goto(self.url)
@@ -44,8 +44,8 @@ class BrowserTest(unittest.TestCase):
             yield page
 
     def test_watchlist_readable_without_horizontal_scrolling(self):
-        for width in (320, 390, 768, 1200):
-            with self.subTest(width=width), self.report(width) as page:
+        for width, mobile in ((320, True), (320, False), (390, True), (768, True), (1200, False)):
+            with self.subTest(width=width, mobile=mobile), self.report(width, mobile) as page:
                 table = page.get_by_role("table", name="Find the leaders")
                 row = table.get_by_role("row").nth(1)
                 cells = row.get_by_role("cell")
@@ -62,6 +62,22 @@ class BrowserTest(unittest.TestCase):
                     expect(page.get_by_role("link", name="Watchlist")).to_be_visible()
                 else:
                     expect(row.get_by_text("Reference / stop")).to_be_hidden()
+                if width == 320:
+                    date = page.locator("#date")
+                    expect(date).to_be_enabled()
+                    date.select_option(index=1)
+                    expect(page.locator("#report")).to_be_visible()
+                    expect(page.locator("#next")).to_be_enabled()
+                    shell = page.locator(".hero").bounding_box()
+                    for button in page.locator(".date-control button").all():
+                        box = button.bounding_box()
+                        self.assertGreaterEqual(box["width"], 44)
+                        self.assertGreaterEqual(box["height"], 44)
+                        self.assertGreaterEqual(box["x"], shell["x"])
+                        self.assertLessEqual(box["x"] + box["width"], shell["x"] + shell["width"])
+                    self.assertTrue(page.evaluate(
+                        "document.documentElement.scrollWidth === document.documentElement.clientWidth"
+                    ))
 
     def test_keyboard_navigation_and_focus(self):
         with self.report(390) as page:
