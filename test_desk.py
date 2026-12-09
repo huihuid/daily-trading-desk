@@ -1,0 +1,146 @@
+from dataclasses import replace
+from datetime import date
+import json
+from threading import Thread
+import unittest
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from app import DeskServer, sample_portfolio
+from desk import build_report, history_as_of, holding_action, index_state, inputs, suggested_shares
+from market_data import Bar, MarketData, decode, demo_market, sessions
+from strategies import History, make_signal
+
+
+class DeskRulesTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.data = demo_market()
+        cls.day = sessions(cls.data)[0]
+        cls.portfolio = sample_portfolio(cls.data)
+
+    def test_nasdaq_decode_filters_future_invalid_and_unordered_rows(self):
+        bar = {"open": "$100.00", "high": "$103.11", "low": "$99.50", "close": "$101.20",
+               "volume": "12,500,000"}
+        rows = [dict(bar, date=d) for d in ("01/05/2026", "01/02/2026", "01/06/2026", "01/02/2026")]
+        rows.append(dict(bar, date="01/01/2026", close="nan"))
+        actual = decode(rows, date(2026, 1, 5))
+        self.assertEqual([b.date for b in actual], ["2026-01-02", "2026-01-05"])
+        self.assertEqual(actual[0].volume, 12_500_000)
+
+    def test_sepa_uses_prior_pivot_and_trigger_volume(self):
+        report = build_report(self.data, self.day, {})
+        signals = [v for v in report["watch"] if v["symbol"] == "PLTR" and v["strategy"] == "S1-SEPA"]
+        self.assertEqual(len(signals), 1)
+        signal = signals[0]
+        self.assertTrue(signal["triggered"])
+        bars = self.data.bars["PLTR"]
+        self.assertGreater(signal["entry"], max(b.high for b in bars[-11:-1]))
+        self.assertEqual(signal["stop"], min(b.low for b in bars[-11:-1]))
+        without_volume = dict(self.data.bars, PLTR=bars[:-1] + [replace(bars[-1], volume=1_600_000)])
+        report = build_report(MarketData(without_volume, "test", ""), self.day, {})
+        signal = next(v for v in report["watch"] if v["symbol"] == "PLTR" and v["strategy"] == "S1-SEPA")
+        self.assertFalse(signal["triggered"])
+
+    def test_episodic_pivot_is_watch_only_never_a_buy(self):
+        r = build_report(self.data, self.day, {})
+        gap = next(v for v in r["watch"] if v["symbol"] == "COIN" and v["strategy"] == "S3-EP")
+        self.assertTrue(gap["watch_only"])
+        self.assertFalse(gap["triggered"])
+        self.assertNotIn("COIN", [v["symbol"] for v in r["positions"]])
+
+    def test_no_lookahead_and_future_holding_excluded(self):
+        day = sessions(self.data)[12]
+        clipped = {s: [b for b in bars if b.date <= day] for s, bars in self.data.bars.items()}
+        report = build_report(self.data, day, self.portfolio)
+        self.assertEqual(report, build_report(MarketData(clipped, "test", ""), day, self.portfolio))
+        self.assertEqual(report["excluded"], ["AMD", "NET", "NVDA"])
+
+    def test_demo_has_all_four_actions_and_risk_is_bounded(self):
+        report = build_report(self.data, self.day, self.portfolio)
+        self.assertEqual({r["action"] for r in report["positions"]}, {"BUY", "HOLD", "TRIM", "EXIT"})
+        buy = next(r for r in report["positions"] if r["action"] == "BUY")
+        self.assertLessEqual(buy["risk_dollars"], report["market"]["risk"] * report["equity"])
+        self.assertLessEqual(buy["weight"], .20)
+        self.assertEqual(buy["target"], int(buy["target"]))
+
+    def test_higher_equity_changes_shares_and_month_breaker_blocks_buys(self):
+        report = build_report(self.data, self.day, {"equity": 80_000})
+        bigger = build_report(self.data, self.day, {"equity": 160_000})
+        self.assertGreater(bigger["positions"][0]["target"], report["positions"][0]["target"])
+        cutoff = build_report(self.data, self.day, {**self.portfolio, "equity": 95_000, "month_start": 100_000})
+        self.assertIn("monthly loss", cutoff["market"]["gate"])
+        self.assertNotIn("BUY", [r["action"] for r in cutoff["positions"]])
+        self.assertIn("EXIT", [r["action"] for r in cutoff["positions"]])
+
+    def test_risk_and_gross_caps(self):
+        self.assertEqual(suggested_shares(100000, .005, 50, 45, 20000), 100)
+        self.assertEqual(suggested_shares(100000, .005, 50, 49, 1100), 22)
+        self.assertEqual(suggested_shares(100000, .005, 50, 50, 1100), 0)
+        self.assertIsNone(make_signal("test", "", 100, 91))
+        portfolio = dict(self.portfolio, equity=4_500)
+        report = build_report(self.data, self.day, portfolio)
+        self.assertNotIn("BUY", [r["action"] for r in report["positions"]])
+        self.assertLessEqual(sum(r["weight"] for r in report["positions"]), report["market"]["ceiling"])
+
+    def test_strategy_management_does_not_trim_twice_and_gap_hits_stop(self):
+        _, holdings, _ = inputs(self.portfolio)
+        nvda, amd = (history_as_of(self.data.bars[s], self.day, 253) for s in ("NVDA", "AMD"))
+        state = {"regime": "Confirmed Uptrend"}
+        trade = holding_action(holdings["NVDA"], nvda, state)
+        self.assertEqual(trade[:3], ("TRIM", 13, holdings["NVDA"].entry))
+        self.assertEqual(holding_action(replace(holdings["NVDA"], trimmed=True), nvda, state)[0], "HOLD")
+        exit_ = holding_action(holdings["AMD"], amd, state)
+        self.assertEqual(exit_[0], "EXIT")
+        self.assertIn("Open gapped below", exit_[3])
+
+    def test_invalid_portfolio_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "Account equity"):
+            inputs({"equity": "nan"})
+        holding = dict(self.portfolio["holdings"][0], initial_stop=100000)
+        with self.assertRaisesRegex(ValueError, "initial stop"):
+            inputs({"holdings": [holding]})
+
+    def test_index_distribution_uses_last_25_and_higher_volume(self):
+        bars = list(self.data.bars["SPY"])
+        prior = bars[-2]
+        bars[-1] = Bar(self.day, prior.close, prior.close, prior.close * .997, prior.close * .997, prior.volume + 1)
+        state = index_state(History(bars))
+        self.assertEqual(state["distribution"], [self.day])
+        self.assertEqual(len(state["series"]), 32)
+
+
+class DemoHTTPTest(unittest.TestCase):
+    def test_page_config_report_and_input_error(self):
+        with DeskServer(("127.0.0.1", 0), True) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            base = f"http://127.0.0.1:{server.server_port}"
+            try:
+                with urlopen(base, timeout=3) as response:
+                    self.assertIn(b"Daily trading desk", response.read())
+                with urlopen(base + "/api/config", timeout=3) as response:
+                    config = json.load(response)
+                self.assertTrue(config["sample"])
+                raw = {"date": config["dates"][0], "portfolio": config["example"]}
+
+                def post():
+                    req = Request(base + "/api/report", json.dumps(raw).encode(),
+                                  {"Content-Type": "application/json"})
+                    with urlopen(req, timeout=3) as response:
+                        return json.load(response)
+
+                self.assertEqual({r["action"] for r in post()["positions"]}, {"BUY", "HOLD", "TRIM", "EXIT"})
+                raw["date"] = "2099-01-01"
+                with self.assertRaises(HTTPError) as caught:
+                    post()
+                self.assertEqual(caught.exception.code, 400)
+                self.assertIn("not available", json.load(caught.exception)["error"])
+            finally:
+                server.shutdown()
+                server.loader.shutdown()
+                thread.join()
+
+
+if __name__ == "__main__":
+    unittest.main()
