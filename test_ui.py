@@ -68,6 +68,19 @@ class BrowserTest(unittest.TestCase):
                     date.select_option(index=1)
                     expect(page.locator("#report")).to_be_visible()
                     expect(page.locator("#next")).to_be_enabled()
+                    closed_width, intrinsic_width = date.evaluate("""select => {
+                        const uncompressed = select.cloneNode(true);
+                        uncompressed.removeAttribute("id");
+                        Object.assign(uncompressed.style, {
+                            position: "absolute", visibility: "hidden", width: "max-content",
+                            minWidth: "0", maxWidth: "none"
+                        });
+                        select.after(uncompressed);
+                        const widths = [select.offsetWidth, uncompressed.offsetWidth];
+                        uncompressed.remove();
+                        return widths;
+                    }""")
+                    self.assertGreaterEqual(closed_width, intrinsic_width)
                     shell = page.locator(".hero").bounding_box()
                     for button in page.locator(".date-control button").all():
                         box = button.bounding_box()

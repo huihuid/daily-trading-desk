@@ -178,7 +178,7 @@ dialog::backdrop { background: #050a12d9; }
   .button, .date-control button, .date-control select { min-height: 44px; }
   #close, .date-control button { min-width: 44px; }
   .controls { max-width: 100%; }
-  .date-control select { min-width: 0; }
+  .date-control { flex-wrap: wrap; }
   .date-control select, .fields input:not([type=checkbox]), .fields select { font-size: 16px; }
   .fields input:not([type=checkbox]), .fields select { min-height: 44px; min-width: 0; }
   .holding label:has(select), .holding .remove { grid-column: 1 / -1; }

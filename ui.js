@@ -9,7 +9,7 @@ const money = (x) => x == null ? "—" : new Intl.NumberFormat("en-US", {
 const pct = (x, n = 0) => x == null ? "—" : (100 * x).toFixed(n) + "%";
 const shares = (x) => x.toLocaleString("en-US") + (x === 1 ? " share" : " shares");
 const readableDate = (day) => new Intl.DateTimeFormat("en-US", {
-  weekday:"short", month:"short", day:"numeric", year:"numeric", timeZone:"UTC",
+  month:"short", day:"numeric", year:"numeric", timeZone:"UTC",
 }).format(new Date(day + "T00:00:00Z"));
 const keys = ["equity", "peak", "month_start", "losses", "cooldown", "risk_used"];
 const emptyPortfolio = () => ({ equity: 100000, pilot: true, holdings: [] });
