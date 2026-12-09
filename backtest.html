@@ -31,7 +31,9 @@
       <aside class="notice" aria-label="Survivorship bias">
         <strong>Survivorship bias is not corrected.</strong> The replay uses today’s fixed desk watchlist, not the stocks
         that were available at each historical date. Delisted names are not systematically included. This can overstate
-        performance and also distort relative-strength rankings, group strength and market breadth.
+        performance and also distort relative-strength rankings, group strength and market breadth. The vendor’s
+        historical prices can reflect later splits, affecting absolute-price filters and order sizes. This is an
+        exploratory replay, not a point-in-time backtest.
       </aside>
       <section aria-labelledby="scored-title">
         <div class="section-head"><div><span class="eyebrow">01 / PERFORMANCE</span><h2 id="scored-title">Strategy scorecard</h2></div></div>
@@ -51,6 +53,11 @@
             its own equity and trades for circuit breakers (R2), and the desk’s size limits (R3) and exit/trim
             rules (R4). Pilot sizing ends once gains since the last return to cash cover one full base-risk trade.
             At 12% drawdown, losses are tracked in five-completed-trade groups until recovery.</p>
+          <p>The core + overlay starts at 80% SPY buy-and-hold and 20% in an independent S5 cash sleeve, fixed
+            before testing. There is no rebalancing or transfer between sleeves. Trade statistics count S5 trades only.</p>
+          <p>The shared outlook uses an <a href="https://www.investors.com/ibd-university/market-timing/tracking-trends/">IBD-style recovery</a>:
+            selling days expire after 25 sessions or a 5% index recovery. On day four or later of a rally attempt,
+            a gain of at least 1.25% on higher volume can end Correction.</p>
           <p>Close-confirmed orders fill at the next open; buys are repriced and resized, and can be skipped.
             Stops fill at the stop or at the open if price gaps through. Orders without an opening quote do not
             fill that session. Missing closes are marked at the last known price; any remaining positions are

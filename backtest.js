@@ -31,7 +31,10 @@ async function loadBacktest() {
     el("backtest-window").textContent = `${data.start} to ${data.end} · ${data.sessions.toLocaleString()} sessions · ${data.source}`;
     el("backtest-summary").textContent = `${beat} of ${tested.length} tested strategies beat SPY on total return. Scores are ranked by total return, not risk-adjusted return.`;
     el("backtest-scores").innerHTML =
-      score({...data.benchmark, id: "BENCHMARK", name: "SPY buy-and-hold"}, true) + tested.map((row) => score(row)).join("");
+      score({...data.benchmark, id: "BENCHMARK", name: "SPY buy-and-hold"}, true) +
+      score({...data.core_overlay, id: "CORE + OVERLAY",
+        name: `${percent(data.core_overlay.spy_weight)} SPY + ${percent(data.core_overlay.s5_weight)} S5`}) +
+      tested.map((row) => score(row)).join("");
     el("backtest-unscored").innerHTML = data.strategies.filter((r) => r.reason).map((row) =>
       `<li class="panel"><span class="rule">${escapeHTML(row.id)}</span> <strong>${escapeHTML(row.name)}</strong>
         <p>${escapeHTML(row.reason)}</p></li>`).join("");

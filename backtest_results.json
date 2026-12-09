@@ -10,6 +10,7 @@
   ],
   "minimum_eligible": 66,
   "eligible_days": 1254,
+  "correction_sessions": 756,
   "initial_equity": 100000,
   "slippage": 0.002,
   "benchmark": {
@@ -19,6 +20,17 @@
     "trades": null,
     "win_rate": null,
     "expectancy": null
+  },
+  "core_overlay": {
+    "total_return": 0.4437845011289199,
+    "annualized_return": 0.07622775386855185,
+    "max_drawdown": 0.2041218154855342,
+    "trades": 47,
+    "win_rate": 0.14893617021276595,
+    "expectancy": 0.02887082424450357,
+    "vs_spy": -0.09551215624973008,
+    "spy_weight": 0.8,
+    "s5_weight": 0.2
   },
   "strategies": [
     {
@@ -35,13 +47,13 @@
     {
       "id": "S2-MOMO-BO",
       "name": "Momentum breakout",
-      "total_return": 0.0,
-      "annualized_return": 0.0,
-      "max_drawdown": 0,
-      "trades": 0,
-      "win_rate": null,
-      "expectancy": null,
-      "vs_spy": -0.53929665737865
+      "total_return": -0.001576132600000002,
+      "annualized_return": -0.0003154621453814732,
+      "max_drawdown": 0.001576132600000002,
+      "trades": 1,
+      "win_rate": 0.0,
+      "expectancy": -0.05202157034204582,
+      "vs_spy": -0.54087278997865
     },
     {
       "id": "S3-EP",
@@ -51,24 +63,24 @@
     {
       "id": "S4-KELL-CYCLE",
       "name": "Kell \u00b7 Price action cycle",
-      "total_return": -0.016101030519999893,
-      "annualized_return": -0.0032415247761078403,
-      "max_drawdown": 0.020764756658033456,
-      "trades": 8,
-      "win_rate": 0.125,
-      "expectancy": -0.021108093215309504,
-      "vs_spy": -0.5553976878986498
+      "total_return": -0.02545021880999998,
+      "annualized_return": -0.005143263415407051,
+      "max_drawdown": 0.030923884864247242,
+      "trades": 18,
+      "win_rate": 0.1111111111111111,
+      "expectancy": -0.013988998749108186,
+      "vs_spy": -0.5647468761886499
     },
     {
       "id": "S5-PULLBACK-RECLAIM",
       "name": "Luk \u00b7 Pullback reclaim",
-      "total_return": 0.01755009882000036,
-      "annualized_return": 0.0034860419522051433,
-      "max_drawdown": 0.030686181864514772,
-      "trades": 17,
-      "win_rate": 0.17647058823529413,
-      "expectancy": 0.06286443445545369,
-      "vs_spy": -0.5217465585586496
+      "total_return": 0.06709661794199939,
+      "annualized_return": 0.013074549504886956,
+      "max_drawdown": 0.06974699264902029,
+      "trades": 47,
+      "win_rate": 0.14893617021276595,
+      "expectancy": 0.03090933699885074,
+      "vs_spy": -0.47220003943665056
     },
     {
       "id": "S6-INTRADAY-SQUEEZE",
@@ -109,13 +121,13 @@
     {
       "id": "S11-THEME-POSITION",
       "name": "J Law \u00b7 Theme leadership",
-      "total_return": -0.003962868199999914,
-      "annualized_return": -0.0007939253268065549,
-      "max_drawdown": 0.011308604541674261,
-      "trades": 4,
-      "win_rate": 0.25,
-      "expectancy": -0.012267715177252836,
-      "vs_spy": -0.5432595255786499
+      "total_return": 0.20303576378399946,
+      "annualized_return": 0.03766597413945827,
+      "max_drawdown": 0.10227083320179142,
+      "trades": 16,
+      "win_rate": 0.0625,
+      "expectancy": 0.10496821240397963,
+      "vs_spy": -0.3362608935946505
     },
     {
       "id": "S12-PARABOLIC-SHORT",

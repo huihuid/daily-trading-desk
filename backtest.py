@@ -15,6 +15,9 @@ from strategies import RULES
 
 INITIAL = 100_000
 SLIPPAGE = .002
+SPY_CORE_WEIGHT = .80
+S5_WEIGHT = .20
+S5_OVERLAY = "S5-PULLBACK-RECLAIM"
 ARTIFACT = Path(__file__).with_name("backtest_results.json")
 NOT_TESTED = {
     "S3-EP": "Daily gaps are watch-only; needs catalyst, early volume and opening-range data.",
@@ -78,9 +81,9 @@ class Trade:
 
 
 class Replay:
-    def __init__(self):
-        self.cash = self.peak = self.month_start = INITIAL
-        self.curve = [INITIAL]
+    def __init__(self, capital=INITIAL):
+        self.cash = self.peak = self.month_start = capital
+        self.curve = [capital]
         self.positions = {}
         self.trades = []
         self.marks = {}
@@ -90,7 +93,7 @@ class Replay:
         self.deep_loss = 0
         self.deep_drawdown = False
         self.pilot = True
-        self.cycle_start = INITIAL
+        self.cycle_start = capital
 
     def sell(self, symbol, step, shares, price, stop, *, trimmed=False):
         trade = self.positions[symbol]
@@ -214,6 +217,7 @@ class Replay:
 def run(data, cutoff):
     warmup, spy_days = scoring_window(data, cutoff)
     books = {s: Replay() for s in RULES if s not in NOT_TESTED}
+    overlay = Replay(INITIAL * S5_WEIGHT)
     by_date = {s: {b.date: b for b in rows} for s, rows in data.bars.items()}
     days = sorted({day for symbol, bars in by_date.items() if symbol in INDEXES or symbol in SECTOR
                    for day in bars if spy_days[0] <= day <= spy_days[-1]})
@@ -221,13 +225,16 @@ def run(data, cutoff):
     missing = set(missing_index_sessions)
     minimum_eligible = len(SECTOR)
     eligible_days = 0
+    correction_sessions = 0
     for i, day in enumerate([warmup, *days]):
         bars = {s: b[day] for s, b in by_date.items() if day in b}
         inputs = None if day in missing else session_inputs(data, day)
         if i and inputs is not None:
             minimum_eligible = min(minimum_eligible, len(inputs[2]))
             eligible_days += len(inputs[2]) >= len(SECTOR) // 2
-        for strategy, book in books.items():
+        if i and overlay.pending and overlay.pending[2]["regime"] == "Correction":
+            correction_sessions += 1
+        for strategy, book in (*books.items(), (S5_OVERLAY, overlay)):
             if i:
                 book.execute(day, i, bars)
             book.close(day, i, inputs, strategy, final=day == days[-1], warmup=not i)
@@ -240,6 +247,10 @@ def run(data, cutoff):
         curve.append(shares * spy[day].close if day in spy else curve[-1])
     curve[-1] *= 1 - SLIPPAGE
     benchmark = summarize(curve, days)
+    core_overlay = summarize([spy * SPY_CORE_WEIGHT + sleeve for spy, sleeve in zip(curve, overlay.curve)],
+                             days, overlay.trades)
+    core_overlay.update({"vs_spy": core_overlay["total_return"] - benchmark["total_return"],
+                         "spy_weight": SPY_CORE_WEIGHT, "s5_weight": S5_WEIGHT})
     rows = []
     for strategy, (name, *_rest) in RULES.items():
         row = {"id": strategy, "name": name}
@@ -254,7 +265,9 @@ def run(data, cutoff):
             "configured": len(SECTOR), "missing_symbols": sorted(set(SECTOR) - set(data.bars)),
             "missing_index_sessions": missing_index_sessions,
             "minimum_eligible": minimum_eligible, "eligible_days": eligible_days,
-            "initial_equity": INITIAL, "slippage": SLIPPAGE, "benchmark": benchmark, "strategies": rows}
+            "correction_sessions": correction_sessions,
+            "initial_equity": INITIAL, "slippage": SLIPPAGE, "benchmark": benchmark,
+            "core_overlay": core_overlay, "strategies": rows}
 
 
 def main():
