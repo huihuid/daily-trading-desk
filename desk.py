@@ -199,8 +199,13 @@ def holding_action(holding, h, market):
     if not holding.trimmed:
         if prefix == "S1" and gain >= 3:
             fraction, reason = .5, "S1.exit: scale out half at 3R."
-        if prefix in ("S2", "S3") and (gain >= 3 or (age >= (3 if prefix == "S2" else 5) and gain > 0)):
-            fraction, reason = 1/3, f"{prefix}.exit: time or 3R partial; move remaining stop to breakeven."
+        if prefix in {"S2", "S3"}:
+            partial_day = 3 if prefix == "S2" else 5
+            if gain >= 3 or age >= partial_day:
+                trigger = "3R" if gain >= 3 else f"day {partial_day}"
+                fraction, reason = 1/3, f"{prefix}.exit: {trigger} partial."
+                if gain > 0:
+                    reason += " Move remaining stop to breakeven."
         if prefix == "S4" and h.c / h.sma(10) - 1 >= 2 * h.adr() and h.c >= 1.2 * h.sma(50):
             fraction, reason = 1/3, "S4.trim: extended above both SMA10 and the 10-week proxy."
         if prefix == "S5" and gain >= 3:

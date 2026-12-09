@@ -128,6 +128,16 @@ class DeskRulesTest(unittest.TestCase):
                 self.assertEqual(holding_action(replace(holding, trimmed=True), history, market)[0], "EXIT")
                 self.assertEqual(holding_action(replace(holding, stop=98), history, market)[0], "EXIT")
 
+    def test_timed_partials_apply_to_flat_and_losing_holdings(self):
+        for strategy, age in (("S2-MOMO-BO", 3), ("S3-EP", 5)):
+            for close in (98, 100):
+                with self.subTest(strategy=strategy, close=close):
+                    holding, history, market = self.management_fixture(strategy, [100]*50 + [close], age)
+                    action, shares, stop, reason = holding_action(holding, history, market)
+                    self.assertEqual((action, shares, stop), ("TRIM", 20, holding.stop))
+                    self.assertIn(f"day {age} partial", reason)
+                    self.assertNotIn("breakeven", reason)
+
     def test_invalid_portfolio_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Account equity"):
             inputs({"equity": "nan"})
