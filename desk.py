@@ -42,6 +42,12 @@ def inputs(raw):
     losses = valid_number(raw.get("losses") or 0, 0, 1000, "Consecutive losses")
     cooldown = valid_number(raw.get("cooldown") or 0, 0, 1000, "Sessions since fifth loss")
     risk_used = valid_number(raw.get("risk_used") or 0, 0, 100, "Five-trade loss used (%)") / 100
+    month_lock_date = raw.get("month_lock_date")
+    if month_lock_date is not None:
+        try:
+            month_lock_date = date.fromisoformat(month_lock_date).isoformat()
+        except (TypeError, ValueError):
+            raise ValueError("Monthly loss lock requires a valid date.") from None
     portfolio = raw.get("holdings", [])
     if not isinstance(portfolio, list) or len(portfolio) > 25:
         raise ValueError("Enter at most 25 holdings.")
@@ -72,7 +78,7 @@ def inputs(raw):
     return equity, result, {
         "pilot": bool(raw.get("pilot", True)), "drawdown": 1 - equity / peak,
         "month_loss": 1 - equity / month_start, "losses": losses, "cooldown": cooldown,
-        "risk_used": risk_used,
+        "risk_used": risk_used, "month_lock_date": month_lock_date,
     }
 
 
@@ -142,12 +148,17 @@ def outlook(indexes, universe, picks, risk):
         notes.append("≥8% drawdown: halve per-trade risk.")
     if risk["losses"] >= 5 and risk["cooldown"] < 2:
         gate = "R2: pause new entries for two sessions after five consecutive losses."
-    if risk["month_loss"] >= .05 - 1e-10:
-        gate = "R2: monthly loss is at least 5%; pause new entries for the rest of the month."
+    day = indexes["SPY"].last.date
+    month_lock_date = risk["month_lock_date"]
+    if not month_lock_date or month_lock_date[:7] != day[:7] or month_lock_date > day:
+        month_lock_date = day if risk["month_loss"] >= .05 - 1e-10 else None
+    if month_lock_date:
+        gate = f"R2: monthly loss reached 5% on {month_lock_date}; pause new entries for the rest of the month."
     return {"regime": regime, "ceiling": ceiling, "new_limit": count, "base_risk": budget,
             "risk": budget * multiplier, "multiplier": multiplier, "summary": summary,
             "indexes": states, "breadth": breadth, "highs": highs, "lows": lows, "setups": setups,
-            "coverage": width, "configured": len(SECTOR), "gate": gate, "notes": notes}
+            "coverage": width, "configured": len(SECTOR), "gate": gate, "notes": notes,
+            "month_lock_date": month_lock_date}
 
 
 def holding_action(holding, h, market):

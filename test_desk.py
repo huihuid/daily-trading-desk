@@ -85,6 +85,23 @@ class DeskRulesTest(unittest.TestCase):
         self.assertNotIn("BUY", [r["action"] for r in report["positions"]])
         self.assertLessEqual(sum(r["weight"] for r in report["positions"]), report["market"]["ceiling"])
 
+    def test_monthly_lockout_persists_after_recovery_only_for_breach_month(self):
+        dates = sessions(self.data)
+        breach = next(d for d in dates if d.startswith("2026-03"))
+        before = dates[dates.index(breach) + 1]
+        after = dates[dates.index(breach) - 1]
+        previous = dates[dates.index(breach) + 2]
+        first = build_report(self.data, before, {"equity": 95_000, "month_start": 100_000})
+        self.assertEqual(first["market"]["month_lock_date"], before)
+        recovered = {"equity": 110_000, "month_start": 100_000, "month_lock_date": before}
+        still_locked = build_report(self.data, breach, recovered)
+        self.assertEqual(still_locked["market"]["month_lock_date"], before)
+        self.assertIn("monthly loss", still_locked["market"]["gate"])
+        self.assertNotIn("BUY", [r["action"] for r in still_locked["positions"]])
+        for day in (previous, after):
+            with self.subTest(day=day):
+                self.assertIsNone(build_report(self.data, day, recovered)["market"]["month_lock_date"])
+
     def test_strategy_management_does_not_trim_twice_and_gap_hits_stop(self):
         _, holdings, _ = inputs(self.portfolio)
         nvda, amd = (history_as_of(self.data.bars[s], self.day, 253) for s in ("NVDA", "AMD"))

@@ -84,6 +84,8 @@ async function loadReport(data, save = false) {
   if (!config) return;
   const id = ++sequence;
   const selected = $("date").value;
+  const month = selected.slice(0, 7);
+  const monthLocks = portfolio.monthLocks ?? {};
   $("loading").hidden = false;
   $("loading").textContent = "Updating report…";
   $("report").hidden = true;
@@ -91,12 +93,15 @@ async function loadReport(data, save = false) {
   try {
     const result = await api("/api/report", {
       method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({date: selected, portfolio: data}),
+      body: JSON.stringify({date: selected, portfolio: {
+        ...data, monthLocks: undefined, month_lock_date: monthLocks[month],
+      }}),
     });
     if (id !== sequence) return;
     if (save) {
-      portfolio = data;
-      try { localStorage.setItem(portfolioKey(), JSON.stringify(data)); } catch (_) {}
+      const breach = result.market.month_lock_date;
+      portfolio = {...data, monthLocks: breach ? {...monthLocks, [month]: breach} : monthLocks};
+      try { localStorage.setItem(portfolioKey(), JSON.stringify(portfolio)); } catch (_) {}
       $("portfolio").close();
     }
     report = result;
