@@ -1,0 +1,296 @@
+from dataclasses import replace
+from datetime import date
+import json
+from pathlib import Path
+import socket
+from tempfile import TemporaryDirectory
+from threading import Thread
+import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from app import DeskServer, Handler, sample_portfolio
+from desk import Holding, build_report, history_as_of, holding_action, index_state, inputs, suggested_shares
+from market_data import Bar, MarketData, decode, demo_market, load_market, sessions
+from strategies import History, make_signal
+
+
+class DeskRulesTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.data = demo_market()
+        cls.day = sessions(cls.data)[0]
+        cls.portfolio = sample_portfolio(cls.data)
+
+    def management_fixture(self, strategy, closes, age):
+        days = [b.date for b in self.data.bars["SPY"][-len(closes):]]
+        history = History([Bar(day, close, close+1, close-1, close, 1_000_000)
+                           for day, close in zip(days, closes)])
+        holding = Holding("NVDA", 30, 100, 85, 85, strategy, days[-1-age], False)
+        return holding, history, {"regime": "Confirmed Uptrend"}
+
+    def test_nasdaq_decode_filters_future_invalid_and_unordered_rows(self):
+        bar = {"open": "$100.00", "high": "$103.11", "low": "$99.50", "close": "$101.20",
+               "volume": "12,500,000"}
+        rows = [dict(bar, date=d) for d in ("01/05/2026", "01/02/2026", "01/06/2026", "01/02/2026")]
+        rows.append(dict(bar, date="01/01/2026", close="nan"))
+        actual = decode(rows, date(2026, 1, 5))
+        self.assertEqual([b.date for b in actual], ["2026-01-02", "2026-01-05"])
+        self.assertEqual(actual[0].volume, 12_500_000)
+
+    def test_nasdaq_failure_uses_labeled_demo_with_or_without_stale_cache(self):
+        with TemporaryDirectory() as tmp, patch("market_data.fetch", return_value=[]) as fetch:
+            cache = Path(tmp) / "nasdaq.json"
+            with patch("market_data.CACHE", cache):
+                for has_stale_cache in (False, True):
+                    with self.subTest(has_stale_cache=has_stale_cache):
+                        if has_stale_cache:
+                            cache.write_text(json.dumps({
+                                "fetched": "2000-01-01T21:00:00-05:00",
+                                "bars": {s: [list(vars(b).values()) for b in bars]
+                                         for s, bars in self.data.bars.items()},
+                            }))
+                        fetch.reset_mock()
+                        data = load_market()
+                        fetch.assert_called()
+                        self.assertTrue(data.sample)
+                        self.assertEqual(data.source, "Synthetic demo")
+                        self.assertIn("fictional", data.detail)
+
+    def test_sepa_uses_prior_pivot_and_trigger_volume(self):
+        report = build_report(self.data, self.day, {})
+        signals = [v for v in report["watch"] if v["symbol"] == "PLTR" and v["strategy"] == "S1-SEPA"]
+        self.assertEqual(len(signals), 1)
+        signal = signals[0]
+        self.assertTrue(signal["triggered"])
+        bars = self.data.bars["PLTR"]
+        self.assertGreater(signal["entry"], max(b.high for b in bars[-11:-1]))
+        self.assertEqual(signal["stop"], min(b.low for b in bars[-11:-1]))
+        without_volume = dict(self.data.bars, PLTR=bars[:-1] + [replace(bars[-1], volume=1_600_000)])
+        report = build_report(MarketData(without_volume, "test", ""), self.day, {})
+        signal = next(v for v in report["watch"] if v["symbol"] == "PLTR" and v["strategy"] == "S1-SEPA")
+        self.assertFalse(signal["triggered"])
+
+    def test_episodic_pivot_is_watch_only_never_a_buy(self):
+        r = build_report(self.data, self.day, {})
+        gap = next(v for v in r["watch"] if v["symbol"] == "COIN" and v["strategy"] == "S3-EP")
+        self.assertTrue(gap["watch_only"])
+        self.assertFalse(gap["triggered"])
+        self.assertNotIn("COIN", [v["symbol"] for v in r["positions"]])
+
+    def test_episodic_watch_retains_wide_day_low_stop(self):
+        bars = self.data.bars["COIN"]
+        wide_bar = replace(bars[-1], low=bars[-1].close * .89)
+        data = MarketData(dict(self.data.bars, COIN=bars[:-1] + [wide_bar]), "test", "")
+        r = build_report(data, self.day, {})
+        gap = next(v for v in r["watch"] if v["symbol"] == "COIN" and v["strategy"] == "S3-EP")
+        self.assertTrue(gap["watch_only"])
+        self.assertEqual(gap["stop"], wide_bar.low)
+        self.assertNotIn("COIN", [v["symbol"] for v in r["positions"]])
+
+    def test_no_lookahead_and_future_holding_excluded(self):
+        day = sessions(self.data)[12]
+        clipped = {s: [b for b in bars if b.date <= day] for s, bars in self.data.bars.items()}
+        report = build_report(self.data, day, self.portfolio)
+        self.assertEqual(report, build_report(MarketData(clipped, "test", ""), day, self.portfolio))
+        self.assertEqual(report["excluded"], ["AMD", "NET", "NVDA"])
+
+    def test_demo_has_all_four_actions_and_risk_is_bounded(self):
+        report = build_report(self.data, self.day, self.portfolio)
+        self.assertEqual({r["action"] for r in report["positions"]}, {"BUY", "HOLD", "TRIM", "EXIT"})
+        buy = next(r for r in report["positions"] if r["action"] == "BUY")
+        self.assertLessEqual(buy["risk_dollars"], report["market"]["risk"] * report["equity"])
+        self.assertLessEqual(buy["weight"], .20)
+        self.assertEqual(buy["target"], int(buy["target"]))
+
+    def test_higher_equity_changes_shares_and_month_breaker_blocks_buys(self):
+        report = build_report(self.data, self.day, {"equity": 80_000})
+        bigger = build_report(self.data, self.day, {"equity": 160_000})
+        self.assertGreater(bigger["positions"][0]["target"], report["positions"][0]["target"])
+        cutoff = build_report(self.data, self.day, {**self.portfolio, "equity": 95_000, "month_start": 100_000})
+        self.assertIn("monthly loss", cutoff["market"]["gate"])
+        self.assertNotIn("BUY", [r["action"] for r in cutoff["positions"]])
+        self.assertIn("EXIT", [r["action"] for r in cutoff["positions"]])
+
+    def test_risk_and_gross_caps(self):
+        self.assertEqual(suggested_shares(100000, .005, 50, 45, 20000), 100)
+        self.assertEqual(suggested_shares(100000, .005, 50, 49, 1100), 22)
+        self.assertEqual(suggested_shares(100000, .005, 50, 50, 1100), 0)
+        self.assertIsNone(make_signal("test", "", 100, 91))
+        portfolio = dict(self.portfolio, equity=4_500)
+        report = build_report(self.data, self.day, portfolio)
+        self.assertNotIn("BUY", [r["action"] for r in report["positions"]])
+        self.assertLessEqual(sum(r["weight"] for r in report["positions"]), report["market"]["ceiling"])
+
+    def test_monthly_lockout_persists_after_recovery_only_for_breach_month(self):
+        dates = sessions(self.data)
+        breach = next(d for d in dates if d.startswith("2026-03"))
+        before = dates[dates.index(breach) + 1]
+        after = dates[dates.index(breach) - 1]
+        previous = dates[dates.index(breach) + 2]
+        first = build_report(self.data, before, {"equity": 95_000, "month_start": 100_000})
+        self.assertEqual(first["market"]["month_lock_date"], before)
+        recovered = {"equity": 110_000, "month_start": 100_000, "month_lock_date": before}
+        still_locked = build_report(self.data, breach, recovered)
+        self.assertEqual(still_locked["market"]["month_lock_date"], before)
+        self.assertIn("monthly loss", still_locked["market"]["gate"])
+        self.assertNotIn("BUY", [r["action"] for r in still_locked["positions"]])
+        for day in (previous, after):
+            with self.subTest(day=day):
+                self.assertIsNone(build_report(self.data, day, recovered)["market"]["month_lock_date"])
+
+    def test_review_positions_above_exposure_ceiling_are_flagged(self):
+        holding = dict(self.portfolio["holdings"][0], shares=1000, strategy="S6-INTRADAY-SQUEEZE")
+        result = build_report(self.data, self.day, {"holdings": [holding]})
+        self.assertEqual([r["action"] for r in result["positions"]], ["REVIEW"])
+        self.assertGreater(result["positions"][0]["weight"], result["market"]["ceiling"])
+        self.assertIn("still exceed the 60% exposure ceiling", result["note"])
+
+    def test_strategy_management_does_not_trim_twice_and_gap_hits_stop(self):
+        _, holdings, _ = inputs(self.portfolio)
+        nvda, amd = (history_as_of(self.data.bars[s], self.day, 253) for s in ("NVDA", "AMD"))
+        state = {"regime": "Confirmed Uptrend"}
+        trade = holding_action(holdings["NVDA"], nvda, state)
+        self.assertEqual(trade[:3], ("TRIM", 13, holdings["NVDA"].entry))
+        self.assertEqual(holding_action(replace(holdings["NVDA"], trimmed=True), nvda, state)[0], "HOLD")
+        exit_ = holding_action(holdings["AMD"], amd, state)
+        self.assertEqual(exit_[0], "EXIT")
+        self.assertIn("Open gapped below", exit_[3])
+
+    def test_momentum_and_episodic_trails_activate_after_partial(self):
+        for strategy in ("S2-MOMO-BO", "S3-EP"):
+            with self.subTest(strategy=strategy):
+                holding, history, market = self.management_fixture(strategy, [100]*50 + [98], 1)
+                self.assertEqual(holding_action(holding, history, market)[0], "HOLD")
+                self.assertEqual(holding_action(replace(holding, trimmed=True), history, market)[0], "EXIT")
+                self.assertEqual(holding_action(replace(holding, stop=98), history, market)[0], "EXIT")
+
+    def test_timed_partials_apply_to_flat_and_losing_holdings(self):
+        for strategy, age in (("S2-MOMO-BO", 3), ("S3-EP", 5)):
+            for close in (98, 100):
+                with self.subTest(strategy=strategy, close=close):
+                    holding, history, market = self.management_fixture(strategy, [100]*50 + [close], age)
+                    action, shares, stop, reason = holding_action(holding, history, market)
+                    self.assertEqual((action, shares, stop), ("TRIM", 20, holding.stop))
+                    self.assertIn(f"day {age} partial", reason)
+                    self.assertNotIn("breakeven", reason)
+
+    def test_single_share_momentum_and_episodic_trails_activate_when_partial_is_due(self):
+        for strategy, age, trail in (("S2-MOMO-BO", 3, "SMA10"), ("S3-EP", 5, "SMA20")):
+            with self.subTest(strategy=strategy):
+                holding, history, market = self.management_fixture(strategy, [100]*50 + [98], age)
+                single = replace(holding, shares=1)
+                earlier = replace(single, opened=history.bars[-age].date)
+                self.assertEqual(holding_action(earlier, history, market)[0], "HOLD")
+                action, shares, _, reason = holding_action(single, history, market)
+                self.assertEqual((action, shares), ("EXIT", 0))
+                self.assertIn(trail, reason)
+
+    def test_weekly_base_trim_uses_post_entry_peak(self):
+        holding, history, market = self.management_fixture("S8-WEEKLY-BASE", [96]*40 + [111]*8 + [114.5, 105], 3)
+        self.assertEqual(holding_action(holding, history, market)[:2], ("TRIM", 7))
+        later_entry = replace(holding, opened=history.bars[-2].date)
+        self.assertEqual(holding_action(later_entry, history, market)[0], "HOLD")
+
+    def test_invalid_portfolio_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "Account equity"):
+            inputs({"equity": "nan"})
+        holding = dict(self.portfolio["holdings"][0], initial_stop=100000)
+        with self.assertRaisesRegex(ValueError, "initial stop"):
+            inputs({"holdings": [holding]})
+
+    def test_index_distribution_uses_last_25_and_higher_volume(self):
+        bars = list(self.data.bars["SPY"])
+        prior = bars[-2]
+        bars[-1] = Bar(self.day, prior.close, prior.close, prior.close * .997, prior.close * .997, prior.volume + 1)
+        state = index_state(History(bars))
+        self.assertEqual(state["distribution"], [self.day])
+        self.assertEqual(len(state["series"]), 32)
+
+
+class DemoHTTPTest(unittest.TestCase):
+    def test_report_labels_the_snapshot_after_refresh_changes_data_source(self):
+        fallback = demo_market("Nasdaq unavailable. Demo prices and signals are fictional.")
+        nasdaq = MarketData(fallback.bars, "Nasdaq · daily", "Fetched just now.")
+        with patch("app.load_market", side_effect=[nasdaq, fallback]), DeskServer(("127.0.0.1", 0), False) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            base = f"http://127.0.0.1:{server.server_port}"
+            try:
+                with urlopen(base + "/api/config", timeout=3) as response:
+                    first_tab = json.load(response)
+                self.assertFalse(first_tab["sample"])
+                self.assertEqual(first_tab["source"], nasdaq.source)
+                raw = json.dumps({"date": first_tab["dates"][0]}).encode()
+
+                def post():
+                    req = Request(base + "/api/report", raw, {"Content-Type": "application/json"})
+                    with urlopen(req, timeout=3) as response:
+                        return json.load(response)
+
+                live_report = post()
+                self.assertEqual(live_report["source"], first_tab["source"])
+                self.assertEqual(live_report["detail"], first_tab["detail"])
+                self.assertFalse(live_report["sample"])
+                server.loaded_at -= 900
+                with urlopen(base + "/api/config", timeout=3) as response:
+                    self.assertTrue(json.load(response)["sample"])
+
+                report = post()
+                self.assertEqual(report["date"], first_tab["dates"][0])
+                self.assertTrue(report["sample"])
+                self.assertEqual(report["source"], fallback.source)
+                self.assertEqual(report["detail"], fallback.detail)
+            finally:
+                server.shutdown()
+                server.loader.shutdown()
+                thread.join()
+
+    def test_incomplete_request_body_times_out(self):
+        with patch.object(Handler, "timeout", .05), DeskServer(("127.0.0.1", 0), True) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with socket.create_connection(server.server_address, timeout=2) as client:
+                    client.sendall(b"POST /api/report HTTP/1.1\r\nHost: localhost\r\n"
+                                   b"Content-Type: application/json\r\nContent-Length: 25\r\n\r\n{")
+                    self.assertEqual(client.recv(1), b"")
+            finally:
+                server.shutdown()
+                server.loader.shutdown()
+                thread.join()
+
+    def test_page_config_report_and_input_error(self):
+        with DeskServer(("127.0.0.1", 0), True) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            base = f"http://127.0.0.1:{server.server_port}"
+            try:
+                with urlopen(base, timeout=3) as response:
+                    self.assertIn(b"Daily trading desk", response.read())
+                with urlopen(base + "/api/config", timeout=3) as response:
+                    config = json.load(response)
+                self.assertTrue(config["sample"])
+                raw = {"date": config["dates"][0], "portfolio": config["example"]}
+
+                def post():
+                    req = Request(base + "/api/report", json.dumps(raw).encode(),
+                                  {"Content-Type": "application/json"})
+                    with urlopen(req, timeout=3) as response:
+                        return json.load(response)
+
+                self.assertEqual({r["action"] for r in post()["positions"]}, {"BUY", "HOLD", "TRIM", "EXIT"})
+                raw["date"] = "2099-01-01"
+                with self.assertRaises(HTTPError) as caught:
+                    post()
+                self.assertEqual(caught.exception.code, 400)
+                self.assertIn("not available", json.load(caught.exception)["error"])
+            finally:
+                server.shutdown()
+                server.loader.shutdown()
+                thread.join()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,338 @@
+"""As-of market reports and a cash-constrained research portfolio plan."""
+
+from bisect import bisect_right
+from dataclasses import dataclass, asdict
+from datetime import date
+from math import floor, ceil, isfinite
+
+from market_data import INDEXES, SECTOR
+from strategies import History, RULES, scan
+
+
+@dataclass(frozen=True)
+class Holding:
+    symbol: str
+    shares: int
+    entry: float
+    initial_stop: float
+    stop: float
+    strategy: str
+    opened: str
+    trimmed: bool
+
+
+def valid_number(value, low, high, name):
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a number.")
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name} must be a number.") from None
+    if not isfinite(n) or not low <= n <= high:
+        raise ValueError(f"{name} must be between {low:g} and {high:g}.")
+    return n
+
+
+def inputs(raw):
+    if not isinstance(raw, dict):
+        raise ValueError("Portfolio must be an object.")
+    equity = valid_number(raw.get("equity", 100_000), 1, 1e10, "Account equity")
+    peak = valid_number(raw.get("peak") or equity, equity, 1e10, "Peak equity")
+    month_start = valid_number(raw.get("month_start") or equity, 1, 1e10, "Month-start equity")
+    losses = valid_number(raw.get("losses") or 0, 0, 1000, "Consecutive losses")
+    cooldown = valid_number(raw.get("cooldown") or 0, 0, 1000, "Sessions since fifth loss")
+    risk_used = valid_number(raw.get("risk_used") or 0, 0, 100, "Five-trade loss used (%)") / 100
+    month_lock_date = raw.get("month_lock_date")
+    if month_lock_date is not None:
+        try:
+            month_lock_date = date.fromisoformat(month_lock_date).isoformat()
+        except (TypeError, ValueError):
+            raise ValueError("Monthly loss lock requires a valid date.") from None
+    portfolio = raw.get("holdings", [])
+    if not isinstance(portfolio, list) or len(portfolio) > 25:
+        raise ValueError("Enter at most 25 holdings.")
+    result = {}
+    for row in portfolio:
+        if not isinstance(row, dict):
+            raise ValueError("Invalid holding.")
+        symbol = str(row.get("symbol", "")).strip().upper()
+        if symbol not in SECTOR or symbol in result:
+            raise ValueError(f"{symbol or 'Blank ticker'}: use a unique ticker from the desk universe.")
+        shares = valid_number(row.get("shares"), 1, 1e8, f"{symbol} shares")
+        if not shares.is_integer():
+            raise ValueError(f"{symbol}: enter whole shares.")
+        entry = valid_number(row.get("entry"), .01, 1e6, f"{symbol} entry")
+        initial = valid_number(row.get("initial_stop"), .001, entry, f"{symbol} initial stop")
+        if initial >= entry:
+            raise ValueError(f"{symbol}: initial stop must be below entry.")
+        stop = valid_number(row.get("stop") or initial, initial, 1e6, f"{symbol} active stop")
+        strategy = row.get("strategy")
+        if not isinstance(strategy, str) or strategy not in RULES:
+            raise ValueError(f"{symbol}: choose an entry strategy.")
+        try:
+            opened = date.fromisoformat(row.get("opened", "")).isoformat()
+        except (TypeError, ValueError):
+            raise ValueError(f"{symbol}: enter a valid entry date.") from None
+        result[symbol] = Holding(symbol, int(shares), entry, initial, stop, strategy, opened,
+                                 bool(row.get("trimmed")))
+    return equity, result, {
+        "pilot": bool(raw.get("pilot", True)), "drawdown": 1 - equity / peak,
+        "month_loss": 1 - equity / month_start, "losses": losses, "cooldown": cooldown,
+        "risk_used": risk_used, "month_lock_date": month_lock_date,
+    }
+
+
+def index_state(h):
+    bars = h.bars
+    distribution = [b.date for p, b in zip(bars[-26:-1], bars[-25:])
+                    if b.close <= p.close * .998 and b.volume > p.volume]
+    low = rally_day = 0
+    follow_through = None
+    for i in range(len(bars) - 35, len(bars)):
+        b, prev = bars[i], bars[i-1]
+        if not rally_day or b.low < low:
+            low, rally_day, follow_through = b.low, i, None
+        if i == rally_day and b.close <= prev.close:
+            rally_day = i
+            low = b.low
+        if i > rally_day and bars[rally_day].close <= bars[rally_day-1].close:
+            if b.close > prev.close:
+                rally_day = i
+            continue
+        if i - rally_day >= 3 and b.close >= prev.close * 1.015 and b.volume > prev.volume and not follow_through:
+            follow_through = b.date
+    return {
+        "close": h.c, "sma21": h.sma(21), "sma50": h.sma(50), "sma200": h.sma(200),
+        "slope50": h.sma(50) > h.sma(50, -5), "distribution": distribution,
+        "follow_through": follow_through,
+        "trend": all(h.c > h.sma(n) for n in (21, 50, 200)) and h.sma(50) > h.sma(50, -5),
+        "below50": h.c < h.sma(50), "below200": h.c < h.sma(200),
+        "series": [b.close for b in bars[-32:]], "date": h.last.date,
+    }
+
+
+def outlook(indexes, universe, picks, risk):
+    states = {s: index_state(h) for s, h in indexes.items()}
+    width = len(universe)
+    breadth = sum(h.c > h.sma(50) for h in universe.values()) / width if width else 0
+    highs = sum(h.last.high >= h.interval(252)[0] for h in universe.values())
+    lows = sum(h.last.low <= h.interval(252)[1] for h in universe.values())
+    setups = len({symbol for symbol, signal, _ in picks if signal.triggered and not signal.watch_only})
+    maximum_distribution = max(len(s["distribution"]) for s in states.values())
+    if (all(s["below50"] for s in states.values()) or any(s["below200"] for s in states.values())
+            or maximum_distribution >= 5):
+        regime, ceiling, count, budget = "Correction", .20, 1, .0015
+        summary = "Major-index trend or distribution signals are weak. Only qualified Kell reversals can open new positions."
+    elif maximum_distribution >= 4 or breadth < .50 or not all(s["trend"] for s in states.values()):
+        regime, ceiling, count, budget = "Uptrend Under Pressure", .40, 1, .0025
+        summary = "Index trend, breadth, or distribution is mixed. Reduce exposure and be selective with new entries."
+    elif setups < 3:
+        regime, ceiling, count, budget = "Confirmed Uptrend", .60, 2, .0035
+        summary = "Both indices are in rising trends, but few setups triggered. Keep a lower exposure ceiling."
+    else:
+        regime, ceiling, count, budget = "Confirmed Uptrend", 1, 3, .005
+        summary = "Both indices are in rising trends with broad participation and multiple triggered setups."
+    multiplier, gate, notes = 1, None, []
+    if len(universe) < len(SECTOR) // 2:
+        gate = "R1: fewer than half of the configured symbols meet the history and liquidity filters."
+    if risk["pilot"]:
+        multiplier *= .5
+        notes.append("Pilot mode halves per-trade risk.")
+    if risk["drawdown"] >= .12 - 1e-10:
+        multiplier *= .25
+        notes.append("≥12% drawdown: quarter risk and cap the next five trades at 5% combined loss.")
+        if risk["risk_used"] >= .05:
+            gate = "R2: the five-trade drawdown loss budget is exhausted."
+    elif risk["drawdown"] >= .08 - 1e-10:
+        multiplier *= .5
+        notes.append("≥8% drawdown: halve per-trade risk.")
+    if risk["losses"] >= 5 and risk["cooldown"] < 2:
+        gate = "R2: pause new entries for two sessions after five consecutive losses."
+    day = indexes["SPY"].last.date
+    month_lock_date = risk["month_lock_date"]
+    if not month_lock_date or month_lock_date[:7] != day[:7] or month_lock_date > day:
+        month_lock_date = day if risk["month_loss"] >= .05 - 1e-10 else None
+    if month_lock_date:
+        gate = f"R2: monthly loss reached 5% on {month_lock_date}; pause new entries for the rest of the month."
+    return {"regime": regime, "ceiling": ceiling, "new_limit": count, "base_risk": budget,
+            "risk": budget * multiplier, "multiplier": multiplier, "summary": summary,
+            "indexes": states, "breadth": breadth, "highs": highs, "lows": lows, "setups": setups,
+            "coverage": width, "configured": len(SECTOR), "gate": gate, "notes": notes,
+            "month_lock_date": month_lock_date}
+
+
+def holding_action(holding, h, market):
+    s = holding.strategy
+    if h is None:
+        return "REVIEW", holding.shares, holding.stop, "Quote or history missing for this session. No action inferred."
+    day, entry, stop = h.last, holding.entry, holding.stop
+    r = entry - holding.initial_stop
+    gain = (h.c - entry) / r
+    age = sum(b.date > holding.opened for b in h.bars)
+    prefix = s.split("-")[0]
+    partial_day = {"S2": 3, "S3": 5}.get(prefix)
+    partial_due = partial_day is not None and (gain >= 3 or age >= partial_day)
+    if day.date > holding.opened and day.low <= stop:
+        reason = f"Low {day.low:.2f} reached active stop {stop:.2f}."
+        if day.open < stop:
+            reason += f" Open gapped below the stop to {day.open:.2f}; stop price was not assured."
+        return "EXIT", 0, stop, reason
+    trail = {
+        "S1": (h.sma(50), "SMA50", True), "S2": (h.sma(10), "SMA10", True),
+        "S3": (h.sma(20), "SMA20", True), "S4": (h.ema(20), "EMA20", day.low < h.bars[-2].low),
+        "S5": (h.ema(21), "EMA21", True), "S7": (0, "", False),
+        "S8": (h.sma(50), "SMA50", True),
+        "S9": (h.sma(50), "SMA50", day.volume >= h.adv(50) or h.closes[-2] < h.sma(50, -1)),
+        "S10": (h.sma(150), "30-week SMA proxy", True), "S11": (0, "", False),
+    }.get(prefix)
+    if partial_day is not None and not (holding.trimmed or (partial_due and holding.shares < 2)):
+        trail = None
+    if prefix == "S7" and (age >= 20 or h.c >= entry + 3*r):
+        return "EXIT", 0, stop, "S7: 3R closing target or 20-session time stop reached."
+    if prefix == "S9b" and market["regime"] != "Confirmed Uptrend":
+        return "EXIT", 0, stop, "S9b: exit on a market regime downgrade."
+    if trail and h.c < trail[0] and trail[2]:
+        return "EXIT", 0, stop, f"{prefix}.exit: close {h.c:.2f} below {trail[1]} {trail[0]:.2f}; exit condition met."
+    if market["regime"] == "Correction" and gain < 1:
+        return "EXIT", 0, stop, f"R4: correction and position below +1R ({gain:+.1f}R)."
+    if prefix in {"S6", "S12"}:
+        return "REVIEW", holding.shares, stop, "Intraday management is unavailable; review the position manually."
+    fraction, reason = 0, ""
+    if not holding.trimmed:
+        if prefix == "S1" and gain >= 3:
+            fraction, reason = .5, "S1.exit: scale out half at 3R."
+        if partial_due:
+            trigger = "3R" if gain >= 3 else f"day {partial_day}"
+            fraction, reason = 1/3, f"{prefix}.exit: {trigger} partial."
+            if gain > 0:
+                reason += " Move remaining stop to breakeven."
+        if prefix == "S4" and h.c / h.sma(10) - 1 >= 2 * h.adr() and h.c >= 1.2 * h.sma(50):
+            fraction, reason = 1/3, "S4.trim: extended above both SMA10 and the 10-week proxy."
+        if prefix == "S5" and gain >= 3:
+            fraction, reason = 1/3, "S5.exit: take a partial at 3R."
+        if prefix == "S8":
+            threshold = entry * 1.15
+            if h.c >= entry * 1.2 or (h.c < h.sma(10) and (h.c >= threshold or any(
+                    b.high >= threshold for b in h.bars[:-1] if b.date > holding.opened))):
+                fraction, reason = .75, "S8.exit: reduce to a runner after the gain/MA threshold."
+        if prefix == "S9" and gain >= 2:
+            fraction, reason = 1/3, "S9.freeroll: take one third at 2R and move stop to breakeven."
+        elif prefix == "S9" and gain > 0 and h.c > h.interval(252)[0] and day.volume < h.adv(50):
+            fraction, reason = 1/3, "S9: new high on below-average volume; reduce exposure."
+    if fraction and holding.shares > 1:
+        stop = max(stop, entry) if gain > 0 and prefix in {"S1", "S2", "S3", "S9"} else stop
+        return "TRIM", max(1, holding.shares - ceil(holding.shares * fraction)), stop, reason
+    detail = f"{trail[1]} exit has not triggered; " if trail and trail[1] else ""
+    return "HOLD", holding.shares, stop, f"{detail}active stop intact ({gain:+.1f}R)."
+
+
+def suggested_shares(equity, risk, entry, stop, room):
+    if not 0 < stop < entry or not 0 < risk or room <= 0:
+        return 0
+    return max(0, floor(min(equity * risk / (entry - stop), room / entry)))
+
+
+def recommendation(symbol, strategy, action, held, target, price, stop, equity, reason):
+    return {"symbol": symbol, "strategy": strategy, "action": action, "held": held, "target": target,
+            "change": target - held, "price": price, "stop": stop,
+            "weight": target * price / equity if price else None,
+            "risk_dollars": target * max(0, price - stop) if price else None, "reason": reason}
+
+
+def plan(holdings, histories, picks, market, equity, risk):
+    recommendations, holdings_value, remaining, sector_value = [], 0, 0, {}
+    missing = False
+    for symbol, holding in holdings.items():
+        h = histories.get(symbol)
+        action, target, stop, why = holding_action(holding, h, market)
+        price = h.c if h else 0
+        missing |= h is None
+        value = price * holding.shares
+        holdings_value += value
+        remaining += price * target
+        sector = SECTOR[symbol]
+        sector_value[sector] = sector_value.get(sector, 0) + value
+        recommendations.append(recommendation(symbol, holding.strategy, action, holding.shares, target,
+                                              price, stop, equity, why))
+    ceiling_value = equity * market["ceiling"]
+    if remaining > ceiling_value:
+        weakest = sorted((r for r in recommendations if r["action"] in ("HOLD", "TRIM")),
+                         key=lambda r: (histories[r["symbol"]].rs, r["symbol"]))
+        for r in weakest:
+            excess = remaining - ceiling_value
+            if excess <= 1e-6:
+                break
+            keep = max(0, r["target"] - ceil(excess / r["price"]))
+            remaining -= (r["target"] - keep) * r["price"]
+            r.update(recommendation(r["symbol"], r["strategy"], "TRIM" if keep else "EXIT", r["held"],
+                                    keep, r["price"], r["stop"], equity,
+                                    f'R4: reduce weaker holdings to the {market["ceiling"]:.0%} exposure ceiling.'))
+    if remaining - ceiling_value > 1e-6:
+        note = (f'R4: priced holdings still exceed the {market["ceiling"]:.0%} exposure ceiling '
+                "after proposed actions. Review remaining positions manually; no new exposure is proposed.")
+        if missing:
+            note += " Unpriced holdings are not included in exposure."
+        return recommendations, holdings_value, note
+    if missing:
+        return recommendations, holdings_value, "A holding is missing a same-session quote; no new exposure is proposed."
+    if market["gate"]:
+        return recommendations, holdings_value, market["gate"]
+    gross = holdings_value
+    count, chosen = 0, set()
+    budget_left = (max(0, .05 - risk["risk_used"]) * equity
+                   if risk["drawdown"] >= .12 - 1e-10 else float("inf"))
+    for symbol, signal, _ in picks:
+        if count >= market["new_limit"] or len(holdings) + count >= 8:
+            break
+        if (not signal.triggered or signal.watch_only or symbol in holdings or symbol in chosen
+                or market["regime"] == "Correction" and not signal.reversal):
+            continue
+        sector = SECTOR[symbol]
+        if 1 - signal.stop / signal.entry > min(.08, histories[symbol].adr()) + 1e-9:
+            continue
+        rooms = {"20% name cap": .20 * equity, "40% group cap": .40 * equity - sector_value.get(sector, 0),
+                 "R1 gross exposure": market["ceiling"] * equity - gross}
+        bound = min(rooms, key=rooms.get)
+        risk_fraction = min(market["risk"], budget_left / equity)
+        if signal.strategy == "S11-THEME-POSITION":
+            risk_fraction = min(risk_fraction, .003 * market["multiplier"])
+        shares = suggested_shares(equity, risk_fraction, signal.entry, signal.stop, rooms[bound])
+        if not shares:
+            continue
+        r = recommendation(symbol, signal.strategy, "BUY", 0, shares, signal.entry, signal.stop, equity,
+                           f"{signal.reason} R3: up to {risk_fraction:.3%} equity risk; {bound} limits room. Recheck at next open.")
+        recommendations.append(r)
+        gross += shares * signal.entry
+        sector_value[sector] = sector_value.get(sector, 0) + shares * signal.entry
+        budget_left -= r["risk_dollars"]
+        count += 1
+        chosen.add(symbol)
+    note = "Buy plans do not reuse proceeds from proposed sells."
+    if not count:
+        note = "No new buy passed the strategy, regime, stop and portfolio constraints today."
+    return recommendations, holdings_value, note
+
+
+def history_as_of(bars, day, minimum):
+    end = bisect_right(bars, day, key=lambda b: b.date)
+    if end >= minimum and bars[end-1].date == day:
+        return History(bars[:end])
+
+
+def build_report(data, day, raw):
+    equity, holdings, risk = inputs(raw)
+    indexes = {s: history_as_of(data.bars[s], day, 253) for s in INDEXES}
+    if not all(indexes.values()):
+        raise ValueError("Choose a completed session listed by the data source.")
+    all_histories = {s: h for s in SECTOR if (h := history_as_of(data.bars.get(s, []), day, 253))}
+    # As-of liquidity and price floor; positions can still be managed outside the eligible scan.
+    universe = {s: h for s, h in all_histories.items() if h.c >= 5 and
+                sum(b.close * b.volume for b in h.bars[-20:]) / 20 >= 20_000_000}
+    picks = scan(universe, SECTOR)
+    market = outlook(indexes, universe, picks, risk)
+    active = {s: h for s, h in holdings.items() if h.opened <= day}
+    recs, held, note = plan(active, all_histories, picks, market, equity, risk)
+    watch = [{"symbol": s, "group": SECTOR[s], "rs": round(universe[s].rs), "score": score,
+              "rr": signal.rr, **asdict(signal)} for s, signal, score in picks]
+    return {"date": day, "market": market, "watch": watch, "positions": recs, "held": held,
+            "equity": equity, "note": note, "excluded": sorted(set(holdings) - set(active))}

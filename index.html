@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Trading Desk — Daily U.S. Equity Research</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/ui.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="shell top-inner">
+      <a class="brand" href="#top" aria-label="Trading Desk, top of page">
+        <span class="logo" aria-hidden="true">↗</span><strong>Trading Desk</strong><span class="terminal">/ RESEARCH</span>
+      </a>
+      <nav aria-label="Report sections"><a href="#outlook">Outlook</a><a href="#watchlist">Watchlist</a><a href="#positions">Positions</a><a href="#rules">Rulebook</a></nav>
+      <button class="button primary" id="edit" disabled>Portfolio settings ↗</button>
+    </div>
+  </header>
+  <main class="shell" id="top">
+    <div class="hero">
+      <div>
+        <div class="eyebrow"><i></i> U.S. EQUITIES <span> / </span> DAILY BRIEFING</div>
+        <h1>Daily trading desk<span>.</span></h1>
+        <p>Competition-inspired signals, market context and a risk-sized plan.</p>
+      </div>
+      <div class="controls">
+        <label for="date">COMPLETED SESSION</label>
+        <div class="date-control">
+          <button id="previous" aria-label="Previous session" disabled>‹</button>
+          <select id="date" disabled><option>Loading dates…</option></select>
+          <button id="next" aria-label="Next session" disabled>›</button>
+        </div>
+      </div>
+    </div>
+    <div class="data-bar">
+      <div><span class="source" id="source">LOADING DAILY DATA</span><span id="sourceDetail">Fetching completed sessions. You can explore the demo while you wait.</span></div>
+      <button class="button subtle" id="mode">Try offline demo</button>
+    </div>
+    <p class="notice" id="error" role="alert" hidden></p>
+    <div id="loading" class="loading" role="status">Preparing the desk…</div>
+    <div id="report" hidden>
+      <section id="outlook">
+        <div class="section-head"><div><span class="eyebrow">01 / MARKET OUTLOOK</span><h2>Read the tape</h2></div><span class="rule">R1 · R2</span></div>
+        <div id="market"></div>
+      </section>
+      <section id="watchlist">
+        <div class="section-head"><div><span class="eyebrow">02 / RANKED WATCHLIST</span><h2>Find the leaders</h2></div><span class="caption" id="watchCount"></span></div>
+        <p class="intro">Close-confirmed signals are research candidates, not fills. A setup or watch-only flag is not a buy.</p>
+        <div id="watch"></div>
+      </section>
+      <section id="positions">
+        <div class="section-head"><div><span class="eyebrow">03 / PORTFOLIO PLAN</span><h2>Make the risk explicit</h2></div><span class="rule">R3 · R4</span></div>
+        <p class="intro" id="portfolioSummary"></p>
+        <div id="recs"></div>
+      </section>
+      <section id="rules">
+        <div class="section-head"><div><span class="eyebrow">04 / STRATEGY RULEBOOK</span><h2>Learn the playbooks</h2></div><span class="rule">V1 / DAILY</span></div>
+        <p class="intro">These are testable translations of published methods, not a recreation of any trader’s results.</p>
+        <div id="rulesList"></div>
+      </section>
+    </div>
+    <footer>RESEARCH ONLY <span>·</span> Not financial advice. Prices, stops and suggested shares are planning estimates. No orders are placed.</footer>
+  </main>
+  <dialog id="portfolio">
+    <form id="form">
+      <div class="dialog-head"><div><span class="eyebrow">PORTFOLIO INPUTS</span><h2>Portfolio settings</h2></div><button type="button" class="button" id="close" aria-label="Close portfolio settings">✕</button></div>
+      <p class="intro">Inputs stay in this browser. For older sessions, use the portfolio and equity that applied on that date.</p>
+      <div class="grid fields">
+        <label>Account equity ($)<input id="equity" type="number" min="1" step="any" required></label>
+        <label>Peak equity ($)<input id="peak" type="number" min="1" step="any" placeholder="Optional"></label>
+        <label>Month-start equity ($)<input id="month_start" type="number" min="1" step="any" placeholder="Optional"></label>
+      </div>
+      <label class="check"><input type="checkbox" id="pilot"> Pilot size (half risk after returning from cash)</label>
+      <details class="risk-settings"><summary>Optional circuit-breaker inputs</summary><div class="grid fields">
+        <label>Consecutive losses<input id="losses" type="number" min="0" max="1000" step="1" placeholder="0"></label>
+        <label>Sessions since fifth loss<input id="cooldown" type="number" min="0" max="1000" step="1" placeholder="0"></label>
+        <label>Five-trade loss used (%)<input id="risk_used" type="number" min="0" max="100" step="any" placeholder="0"></label>
+      </div></details>
+      <div class="holding-head"><h3>Current holdings</h3><button type="button" class="button" id="add">＋ Add holding</button></div>
+      <datalist id="symbols"></datalist>
+      <div id="holdings"></div>
+      <p id="formError" class="notice" role="alert" hidden></p>
+      <div class="dialog-actions"><button class="button subtle" type="button" id="loadExample" hidden>Load demo holdings</button><button class="button primary" type="submit">Apply portfolio</button></div>
+    </form>
+  </dialog>
+</body>
+</html>
