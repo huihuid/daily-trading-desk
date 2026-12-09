@@ -18,7 +18,7 @@ Open **http://127.0.0.1:8000**. Pick a completed session using the date selector
 
 - **Outlook (R1/R2):** SPY/QQQ trend and 25-session distribution, a follow-through detector (reported as evidence), breadth, highs/lows, and count of triggered setups. The regime controls aggregate exposure and count/risk of new plans. Optional peak, monthly and loss-streak inputs activate circuit breakers; pilot size is on by default. Apply portfolio settings on the session when equity is down at least 5% from month-start equity to record the breach in this browser; it blocks new entries from that session through month-end even if equity recovers. The app does not infer unrealized historical equity or automatically advance progressive exposure.
 - **Watchlist:** universe-relative strength, setup/trigger status, reason, reference, stop, target and R multiple. Scores use RS, capped R multiple, trigger status and median group strength. A qualified but untriggered setup remains a watch, not a buy. Competing strategies remain visible; only the highest-ranked **eligible** signal for a ticker gets a buy plan.
-- **Portfolio (R3/R4):** whole shares from equity risk ÷ stop distance, constrained by gross exposure, available uncommitted equity, 20% per name, 40% per group and eight positions. Already-held exposure is retained for sizing until a proposed sale actually occurs. Stop/trail and strategy partials are evaluated independently from the entry scan. Missing quotes prevent new buys; the desk does not place orders, add to positions, short or use margin.
+- **Portfolio (R3/R4):** whole shares from equity risk ÷ stop distance, constrained by gross exposure, available uncommitted equity, 20% per name, 40% per group and eight positions. Already-held exposure is retained for sizing until a proposed sale actually occurs. Each recommendation identifies the applied rule separately from the entry strategy, so a shared stop or exposure trim is not attributed to the entry strategy. Missing quotes prevent new buys; the desk does not place orders, add to positions, short or use margin.
 
 ### Strategy coverage
 
@@ -34,8 +34,8 @@ Open **http://127.0.0.1:8000**. Pick a completed session using the date selector
 | S8-WEEKLY-BASE | Post-close base/volume/5R proxy; no point-in-time growth data. |
 | S9-CANSLIM-LEADER | Entry disabled without point-in-time fundamentals; technical holding management available. |
 | S9b-TQQQ-REGIME | Documented optional overlay; leveraged entries are off. |
-| S10-BEST-POSITION | Entry disabled without growth and qualitative inputs; moving-average holding review available. |
-| S11-THEME-POSITION | Hand-mapped group/relative-strength and round-number resistance proxy; no thematic news feed. |
+| S10-BEST-POSITION | Entry disabled without growth and qualitative inputs; 30-week moving-average holding review available. |
+| S11-THEME-POSITION | Hand-mapped group/relative-strength and swing-high or round-number resistance proxy; no thematic news feed. |
 | S12-PARABOLIC-SHORT | Documented; no short plans. |
 
 See the [strategy research](https://app.devin.ai/attachments/107fa258-dc66-478f-8455-3626d8923e60/top-trader-strategies-rules.md) for the evidence and proposed thresholds, and the [reference-repo review](https://app.devin.ai/attachments/b41a9963-b1ed-4cd4-b038-57d3dde18baf/github_trading_repos.md) for related open-source designs. The implementation is independent; no reference-repo code was copied.

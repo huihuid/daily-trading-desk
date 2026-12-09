@@ -14,9 +14,9 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from app import DeskServer, Handler, sample_portfolio
-from desk import Holding, build_report, history_as_of, holding_action, index_state, inputs, plan, suggested_shares
+from desk import Holding, build_report, history_as_of, holding_action, index_state, inputs, outlook, plan, suggested_shares
 from market_data import ET, Bar, MarketData, decode, demo_market, expected_session, load_market, sessions
-from strategies import History, make_signal
+from strategies import History, breakout, kell, make_signal, pullback, theme, theme_strength, weekly_base
 
 
 class DeskRulesTest(unittest.TestCase):
@@ -126,6 +126,18 @@ class DeskRulesTest(unittest.TestCase):
                     result = build_report(self.data, self.day, {})["market"]
                 self.assertEqual(result["regime"], regime)
                 self.assertTrue(any(evidence in reason for reason in result["drivers"]))
+
+    def test_section_5_position_tags_identify_the_rule_that_fired(self):
+        report = build_report(self.data, self.day, self.portfolio)
+        positions = {r["symbol"]: r for r in report["positions"]}
+        self.assertEqual((positions["PLTR"]["strategy"], positions["PLTR"]["rule"]),
+                         ("S1-SEPA", "S1.entry"))
+        self.assertEqual((positions["NVDA"]["strategy"], positions["NVDA"]["rule"]),
+                         ("S9-CANSLIM-LEADER", "S9.freeroll"))
+        self.assertEqual((positions["AMD"]["strategy"], positions["AMD"]["rule"]),
+                         ("S2-MOMO-BO", "R4.stop"))
+        constrained = build_report(self.data, self.day, dict(self.portfolio, equity=4500))
+        self.assertEqual(next(r["rule"] for r in constrained["positions"] if r["symbol"] == "NET"), "R4.exposure")
 
     def test_higher_equity_changes_shares_and_month_breaker_blocks_buys(self):
         report = build_report(self.data, self.day, {"equity": 80_000})
@@ -265,7 +277,7 @@ class DeskRulesTest(unittest.TestCase):
             for close in (98, 100):
                 with self.subTest(strategy=strategy, close=close):
                     holding, history, market = self.management_fixture(strategy, [100]*50 + [close], age)
-                    action, shares, stop, reason = holding_action(holding, history, market)
+                    action, shares, stop, reason, _ = holding_action(holding, history, market)
                     self.assertEqual((action, shares, stop), ("TRIM", 20, holding.stop))
                     self.assertIn(f"day {age} partial", reason)
                     self.assertNotIn("breakeven", reason)
@@ -277,15 +289,145 @@ class DeskRulesTest(unittest.TestCase):
                 single = replace(holding, shares=1)
                 earlier = replace(single, opened=history.bars[-age].date)
                 self.assertEqual(holding_action(earlier, history, market)[0], "HOLD")
-                action, shares, _, reason = holding_action(single, history, market)
+                action, shares, _, reason, _ = holding_action(single, history, market)
                 self.assertEqual((action, shares), ("EXIT", 0))
                 self.assertIn(trail, reason)
+
+    def test_s2_exit_uses_day_three_not_an_early_3r_partial(self):
+        holding, history, market = self.management_fixture("S2-MOMO-BO", [100]*50 + [115], 2)
+        holding = replace(holding, initial_stop=95, stop=95)
+        self.assertEqual(holding_action(holding, history, market)[0], "HOLD")
+        ep = replace(holding, strategy="S3-EP")
+        self.assertEqual(holding_action(ep, history, market)[0], "TRIM")
+
+    def test_s2_base_prior_advance_includes_last_session_before_consolidation(self):
+        _, history, _ = self.management_fixture("S2-MOMO-BO", [100]*52 + [131] + [127]*10 + [130], 1)
+        history.momentum = {21: 100}
+        with patch.object(history, "adr", return_value=.05), patch.object(history, "atr", side_effect=[1, 2]):
+            signal = breakout(history)
+        self.assertIsNotNone(signal)
+        self.assertIn("31% before a 10-session base", signal.reason)
+        self.assertTrue(signal.triggered)
+        history.momentum = {21: 98}
+        self.assertIsNone(breakout(history))
+
+    def test_s4_crossback_only_uses_the_first_qualifying_pullback(self):
+        _, history, _ = self.management_fixture("S4-KELL-CYCLE", [100]*240 + [102]*4, 1)
+        with patch("strategies.wedge_pop", side_effect=lambda h, i: i == -4):
+            with patch("strategies.crossback", side_effect=lambda h, i: i == -1):
+                signal = kell(history)
+                self.assertEqual((signal.strategy, signal.rule), ("S4-KELL-CYCLE", "S4.crossback"))
+            with patch("strategies.crossback", side_effect=lambda h, i: i in (-2, -1)):
+                self.assertIsNone(kell(history))
+
+    def test_s5_sel_rank_and_stop_follow_the_strict_half_adr_limit(self):
+        _, history, _ = self.management_fixture("S5-PULLBACK-RECLAIM", list(range(30, 101)) + [100]*8, 1)
+        with patch.object(history, "adr", return_value=.05):
+            history.momentum = {21: 95}
+            self.assertIsNone(pullback(history))
+            history.momentum[21] = 100
+            self.assertEqual(pullback(history).stop, 99)
+            history.last = replace(history.last, low=97)
+            self.assertIsNone(pullback(history))
+
+    def test_s7_target_exit_uses_intraday_high_and_time_exit_counts_sessions(self):
+        holding, history, market = self.management_fixture("S7-LASTHOUR-ACCUM", [100]*50 + [114], 19)
+        holding = replace(holding, initial_stop=95, stop=95)
+        self.assertEqual(holding_action(holding, history, market)[-1], "S7.target")
+        self.assertEqual(holding_action(replace(holding, opened=history.last.date), history, market)[0], "HOLD")
+        holding, history, market = self.management_fixture("S7-LASTHOUR-ACCUM", [100]*51, 20)
+        self.assertEqual(holding_action(holding, history, market)[-1], "S7.time")
+
+    def test_s7_target_accepts_exact_3r_at_the_entry_session_close_or_a_later_high(self):
+        holding, history, market = self.management_fixture("S7-LASTHOUR-ACCUM", [100]*50 + [101.4], 0)
+        holding = replace(holding, entry=100.2, initial_stop=99.8, stop=99.8)
+        result = holding_action(holding, history, market)
+        self.assertEqual(result[-1], "S7.target")
+        self.assertIn("entry-session close", result[3])
+        bar = replace(history.last, open=100.2, high=101.4, low=100, close=100.2)
+        history = History(history.bars[:-1] + [bar])
+        self.assertEqual(holding_action(holding, history, market)[0], "HOLD")
+        holding = replace(holding, opened=history.bars[-2].date)
+        self.assertEqual(holding_action(holding, history, market)[-1], "S7.target")
+
+    def test_s8_base_accepts_a_61_session_base_that_meets_measured_move(self):
+        _, history, _ = self.management_fixture("S8-WEEKLY-BASE", [104]*131 + [105.5], 1)
+        bars = [replace(b, high=b.close, low=103) for b in history.bars]
+        bars[-62] = replace(bars[-62], high=105, low=90)
+        bars[-1] = replace(bars[-1], volume=1_500_000)
+        signal = weekly_base(History(bars))
+        self.assertTrue(signal.triggered)
+        self.assertIn("over 61 sessions", signal.reason)
+        self.assertGreaterEqual(signal.rr, 5)
 
     def test_weekly_base_trim_uses_post_entry_peak(self):
         holding, history, market = self.management_fixture("S8-WEEKLY-BASE", [96]*40 + [111]*8 + [114.5, 105], 3)
         self.assertEqual(holding_action(holding, history, market)[:2], ("TRIM", 7))
         later_entry = replace(holding, opened=history.bars[-2].date)
         self.assertEqual(holding_action(later_entry, history, market)[0], "HOLD")
+
+    def test_s9_exit_uses_two_closes_below_weekly_ma_even_on_light_volume(self):
+        holding, history, market = self.management_fixture("S9-CANSLIM-LEADER", [110]*80 + [104, 103], 3)
+        bars = history.bars[:-1] + [replace(history.last, volume=1)]
+        result = holding_action(holding, History(bars), market)
+        self.assertEqual((result[0], result[-1]), ("EXIT", "S9.exit"))
+        self.assertIn("two closes below the 10-week SMA", result[3])
+        bars[-2] = replace(bars[-2], close=110)
+        self.assertEqual(holding_action(holding, History(bars), market)[0], "HOLD")
+
+    def test_s10_exit_uses_weekly_closes_not_a_150_day_average(self):
+        holding, history, market = self.management_fixture("S10-BEST-POSITION", [115]*160, 3)
+        bars = [replace(b, close=95) if date.fromisoformat(b.date).weekday() == 4 else b for b in history.bars]
+        bars[-1] = replace(bars[-1], low=99, close=100)
+        h = History(bars)
+        self.assertLess(h.c, h.sma(150))
+        self.assertEqual(holding_action(holding, h, market)[0], "HOLD")
+        bars[-1] = replace(bars[-1], low=89, close=90)
+        self.assertEqual(holding_action(holding, History(bars), market)[-1], "S10.exit")
+
+    def test_s11_theme_counts_recent_breakouts_and_rr_uses_nearest_resistance(self):
+        _, history, _ = self.management_fixture("S11-THEME-POSITION", [100]*263 + [104], 1)
+        bars = history.bars[:]
+        bars[-120] = replace(bars[-120], high=139)
+        bars[-60] = replace(bars[-60], high=106)
+        histories = {s: History(bars) for s in ("NVDA", "AMD", "AVGO")}
+        groups = theme_strength(histories, dict.fromkeys(histories, "Semiconductors"))
+        self.assertEqual(groups["Semiconductors"][0], 3)
+        h = histories["NVDA"]
+        h.rs = 100
+        self.assertIsNone(theme(h, "Semiconductors", groups))
+        bars[-60] = replace(bars[-60], high=108)
+        h = History(bars)
+        h.rs = 100
+        self.assertEqual(theme(h, "Semiconductors", groups).target, 108)
+
+    def test_s11_rr_rejects_buy_if_swing_high_older_than_one_year_is_within_4r(self):
+        _, history, _ = self.management_fixture("S11-THEME-POSITION", [100]*300 + [104], 1)
+        history.rs = 100
+        groups = {"Semiconductors": (3, .20)}
+        self.assertEqual(theme(history, "Semiconductors", groups).target, 110)
+        bars = history.bars[:]
+        bars[-260] = replace(bars[-260], high=106)
+        blocked = History(bars)
+        blocked.rs = 100
+        self.assertIsNone(theme(blocked, "Semiconductors", groups))
+
+    def test_r3_filters_weak_rr_and_uses_s11_specific_drawdown_risk_ceiling(self):
+        histories = {"NVDA": History(self.data.bars["NVDA"])}
+        equity = 100_000
+        weak = make_signal("S11-THEME-POSITION", "test", 50, 49, target=53)
+        strong = replace(weak, target=54)
+        for drawdown, expected in ((0, 300), (.08, 150), (.12, 75)):
+            with self.subTest(drawdown=drawdown):
+                _, _, risk = inputs({"equity": equity, "peak": equity / (1 - drawdown), "pilot": False})
+                indexes = {s: History(self.data.bars[s]) for s in ("SPY", "QQQ")}
+                bullish = {s: histories["NVDA"] for s in self.data.bars if s not in indexes}
+                picks = [(s, strong, 1) for s in ("NVDA", "AMD", "AVGO")]
+                market = outlook(indexes, bullish, picks, risk)
+                self.assertEqual(market["base_risk"], .005)
+                self.assertEqual(plan({}, histories, [("NVDA", weak, 1)], market, equity, risk)[0], [])
+                rec, = plan({}, histories, [("NVDA", strong, 1)], market, equity, risk)[0]
+                self.assertEqual(rec["risk_dollars"], expected)
 
     def test_invalid_portfolio_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Account equity"):
@@ -301,6 +443,27 @@ class DeskRulesTest(unittest.TestCase):
         state = index_state(History(bars))
         self.assertEqual(state["distribution"], [self.day])
         self.assertEqual(len(state["series"]), 32)
+
+    def test_r1_outlook_explains_which_index_triggered_distribution_gate(self):
+        indexes = {s: History(self.data.bars[s]) for s in ("SPY", "QQQ")}
+        universe = {"NVDA": History(self.data.bars["NVDA"])}
+        _, _, risk = inputs({})
+        healthy = dict(index_state(indexes["SPY"]), below50=False, below200=False, trend=True, distribution=[])
+        with patch("desk.index_state", side_effect=[healthy, dict(healthy, distribution=list(range(4)))]):
+            result = outlook(indexes, universe, [], risk)
+        self.assertEqual(result["regime"], "Uptrend Under Pressure")
+        self.assertIn("QQQ had 4 selling days in the last 25 sessions.", result["drivers"])
+
+    def test_r1_correction_allows_kell_reversal_but_not_wedge_pop_or_daily_ep_watch(self):
+        histories = {"NVDA": History(self.data.bars["NVDA"])}
+        equity, _, risk = inputs({})
+        market = {"regime": "Correction", "ceiling": .20, "gate": None, "new_limit": 1, "risk": .0015}
+        ep = make_signal("S3-EP", "daily EP", 100, 99, triggered=False, watch_only=True)
+        wedge = make_signal("S4-KELL-CYCLE", "wedge pop", 100, 99, rule="S4.wedgepop")
+        reversal = replace(wedge, reversal=True, rule="S4.revext")
+        picks = [("NVDA", v, 3-i) for i, v in enumerate((ep, wedge, reversal))]
+        rec, = plan({}, histories, picks, market, equity, risk)[0]
+        self.assertEqual((rec["strategy"], rec["rule"]), ("S4-KELL-CYCLE", "S4.revext"))
 
 
 class MarketFreshnessTest(unittest.TestCase):

@@ -243,7 +243,8 @@ function drawPositions() {
     <article class="panel position">
       <div class="position-head"><h3>${esc(v.symbol)}</h3><span class="chip ${colors[v.action]}">${esc(v.action)}</span></div>
       <div class="attribution"><span class="caption">${v.action === "BUY" ? "Signal strategy" : "Entry strategy"}</span>
-        ${ruleLink(v.strategy)}</div><p>${esc(v.reason)}</p>
+        ${ruleLink(v.strategy)}
+        ${v.rule ? "<small>Applied rule: " + esc(v.rule) + "</small>" : ""}</div><p>${esc(v.reason)}</p>
       ${v.cap_alert ? '<small class="caution">' + esc(v.cap_alert) + '</small>' : ""}
       <dl>
         <div><dt>Proposed trade</dt><dd>${trade}</dd></div>
