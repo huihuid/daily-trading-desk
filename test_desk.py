@@ -11,7 +11,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from app import DeskServer, Handler, sample_portfolio
-from desk import Holding, build_report, history_as_of, holding_action, index_state, inputs, suggested_shares
+from desk import Holding, build_report, history_as_of, holding_action, index_state, inputs, plan, suggested_shares
 from market_data import Bar, MarketData, decode, demo_market, load_market, sessions
 from strategies import History, make_signal
 
@@ -137,11 +137,66 @@ class DeskRulesTest(unittest.TestCase):
         self.assertEqual(suggested_shares(100000, .005, 50, 45, 20000), 100)
         self.assertEqual(suggested_shares(100000, .005, 50, 49, 1100), 22)
         self.assertEqual(suggested_shares(100000, .005, 50, 50, 1100), 0)
+        self.assertEqual(suggested_shares(1000, .001, 10.3, 10.2, 103), 10)
+        self.assertEqual(suggested_shares(1000, .002, 10.3, 10.2, 102.99), 9)
         self.assertIsNone(make_signal("test", "", 100, 91))
         portfolio = dict(self.portfolio, equity=4_500)
         report = build_report(self.data, self.day, portfolio)
         self.assertNotIn("BUY", [r["action"] for r in report["positions"]])
         self.assertLessEqual(sum(r["weight"] for r in report["positions"]), report["market"]["ceiling"])
+
+    def test_buy_names_the_binding_limit_and_flags_oversized_holdings(self):
+        portfolio = dict(self.portfolio, equity=60_000)
+        portfolio["holdings"] = [dict(h, shares=80) if h["symbol"] == "NET" else h
+                                 for h in self.portfolio["holdings"]]
+        report = build_report(self.data, self.day, portfolio)
+        positions = {r["symbol"]: r for r in report["positions"]}
+        buy = positions["PLTR"]
+        self.assertEqual((buy["action"], buy["change"]), ("BUY", 18))
+        self.assertIn("limited by the per-trade risk budget", buy["reason"])
+        self.assertLessEqual(buy["risk_dollars"], 105)
+        self.assertEqual(positions["NET"]["action"], "HOLD")
+        self.assertIn("20% name cap", positions["NET"]["cap_alert"])
+        trim = positions["NVDA"]
+        self.assertEqual((trim["change"], trim["active_stop"], trim["stop"]), (-7, 131.39, 134.35))
+
+    def test_exposure_trim_keeps_strategy_trim_and_stop_instruction(self):
+        holding = self.portfolio["holdings"][0]
+        report = build_report(self.data, self.day, {"equity": 2500, "holdings": [holding]})
+        trim = report["positions"][0]
+        self.assertEqual((trim["action"], trim["change"], trim["stop"]), ("TRIM", -10, 134.35))
+        self.assertIn("S9.freeroll", trim["reason"])
+        self.assertIn("60% exposure ceiling", trim["reason"])
+
+    def test_buy_allocation_uses_only_cash_before_proposed_sells(self):
+        holding, history, market = self.management_fixture("S11-THEME-POSITION", [100]*51, 1)
+        market.update(ceiling=1, new_limit=3, risk=.005, gate=None)
+        holdings = {s: replace(holding, symbol=s, shares=200) for s in ("NVDA", "META", "AAPL", "JPM")}
+        holdings["AMD"] = replace(holding, symbol="AMD", shares=190, stop=100)
+        histories = dict.fromkeys((*holdings, "XOM", "LLY"), history)
+        signal = make_signal("S1-SEPA", "Test", 100, 99)
+        recs, held, _ = plan(holdings, histories, [("XOM", signal, 2), ("LLY", signal, 1)],
+                             market, 100_000, {"drawdown": 0})
+        self.assertEqual(held, 99_000)
+        self.assertEqual(next(r for r in recs if r["symbol"] == "AMD")["change"], -190)
+        buys = [r for r in recs if r["action"] == "BUY"]
+        self.assertEqual([(r["symbol"], r["change"]) for r in buys], [("XOM", 10)])
+        self.assertIn("limited by available cash", buys[0]["reason"])
+
+    def test_group_cap_uses_existing_marked_value_and_flags_overages(self):
+        holding, history, market = self.management_fixture("S11-THEME-POSITION", [100]*51, 1)
+        market.update(ceiling=1, new_limit=3, risk=.005, gate=None)
+        holdings = {"NET": replace(holding, symbol="NET", shares=200),
+                    "MSFT": replace(holding, symbol="MSFT", shares=195)}
+        histories = dict.fromkeys(("NET", "MSFT", "PLTR"), history)
+        picks = [("PLTR", make_signal("S1-SEPA", "Test", 100, 99), 1)]
+        recs, _, _ = plan(holdings, histories, picks, market, 100_000, {"drawdown": 0})
+        self.assertEqual((recs[-1]["action"], recs[-1]["change"]), ("BUY", 5))
+        self.assertIn("limited by the 40% group cap", recs[-1]["reason"])
+        holdings["MSFT"] = replace(holdings["MSFT"], shares=201)
+        recs, _, _ = plan(holdings, histories, picks, market, 100_000, {"drawdown": 0})
+        self.assertEqual([r["action"] for r in recs], ["HOLD", "HOLD"])
+        self.assertTrue(all("40% group cap" in r["cap_alert"] for r in recs))
 
     def test_monthly_lockout_persists_after_recovery_only_for_breach_month(self):
         dates = sessions(self.data)
@@ -177,6 +232,11 @@ class DeskRulesTest(unittest.TestCase):
         exit_ = holding_action(holdings["AMD"], amd, state)
         self.assertEqual(exit_[0], "EXIT")
         self.assertIn("Open gapped below", exit_[3])
+
+    def test_entry_session_uses_stop_at_close_but_not_the_intraday_low(self):
+        holding, history, market = self.management_fixture("S11-THEME-POSITION", [100]*51, 0)
+        self.assertEqual(holding_action(replace(holding, stop=99), history, market)[0], "HOLD")
+        self.assertEqual(holding_action(replace(holding, stop=100), history, market)[:3], ("EXIT", 0, 100))
 
     def test_momentum_and_episodic_trails_activate_after_partial(self):
         for strategy in ("S2-MOMO-BO", "S3-EP"):

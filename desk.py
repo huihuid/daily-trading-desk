@@ -3,7 +3,8 @@
 from bisect import bisect_right
 from dataclasses import dataclass, asdict
 from datetime import date
-from math import floor, ceil, isfinite
+from decimal import Decimal
+from math import ceil, isfinite
 
 from market_data import INDEXES, SECTOR
 from strategies import History, RULES, scan
@@ -199,6 +200,8 @@ def holding_action(holding, h, market):
         if day.open < stop:
             reason += f" Open gapped below the stop to {day.open:.2f}; stop price was not assured."
         return "EXIT", 0, stop, reason
+    if day.date == holding.opened and day.close <= stop:
+        return "EXIT", 0, stop, f"Entry-session close {day.close:.2f} reached or fell below active stop {stop:.2f}."
     trail = {
         "S1": (h.sma(50), "SMA50", True), "S2": (h.sma(10), "SMA10", True),
         "S3": (h.sma(20), "SMA20", True), "S4": (h.ema(20), "EMA20", day.low < h.bars[-2].low),
@@ -226,7 +229,7 @@ def holding_action(holding, h, market):
         if partial_due:
             trigger = "3R" if gain >= 3 else f"day {partial_day}"
             fraction, reason = 1/3, f"{prefix}.exit: {trigger} partial."
-            if gain > 0:
+            if gain > 0 and stop < entry:
                 reason += " Move remaining stop to breakeven."
         if prefix == "S4" and h.c / h.sma(10) - 1 >= 2 * h.adr() and h.c >= 1.2 * h.sma(50):
             fraction, reason = 1/3, "S4.trim: extended above both SMA10 and the 10-week proxy."
@@ -238,7 +241,9 @@ def holding_action(holding, h, market):
                     b.high >= threshold for b in h.bars[:-1] if b.date > holding.opened))):
                 fraction, reason = .75, "S8.exit: reduce to a runner after the gain/MA threshold."
         if prefix == "S9" and gain >= 2:
-            fraction, reason = 1/3, "S9.freeroll: take one third at 2R and move stop to breakeven."
+            fraction, reason = 1/3, "S9.freeroll: take one third at 2R."
+            if stop < entry:
+                reason += " Move remaining stop to breakeven."
         elif prefix == "S9" and gain > 0 and h.c > h.interval(252)[0] and day.volume < h.adv(50):
             fraction, reason = 1/3, "S9: new high on below-average volume; reduce exposure."
     if fraction and holding.shares > 1:
@@ -248,61 +253,90 @@ def holding_action(holding, h, market):
     return "HOLD", holding.shares, stop, f"{detail}active stop intact ({gain:+.1f}R)."
 
 
+def decimal(value):
+    return Decimal(str(value))
+
+
 def suggested_shares(equity, risk, entry, stop, room):
     if not 0 < stop < entry or not 0 < risk or room <= 0:
         return 0
-    return max(0, floor(min(equity * risk / (entry - stop), room / entry)))
+    entry, stop, room = map(decimal, (entry, stop, room))
+    return int(min(decimal(equity) * decimal(risk) // (entry - stop), room // entry))
 
 
 def recommendation(symbol, strategy, action, held, target, price, stop, equity, reason):
     return {"symbol": symbol, "strategy": strategy, "action": action, "held": held, "target": target,
             "change": target - held, "price": price, "stop": stop,
             "weight": target * price / equity if price else None,
-            "risk_dollars": target * max(0, price - stop) if price else None, "reason": reason}
+            "risk_dollars": float(target * max(0, decimal(price) - decimal(stop))) if price else None,
+            "reason": reason}
 
 
 def plan(holdings, histories, picks, market, equity, risk):
     recommendations, holdings_value, remaining, sector_value = [], 0, 0, {}
+    account = decimal(equity)
+    name_cap, group_cap = account * Decimal(".20"), account * Decimal(".40")
     missing = False
     for symbol, holding in holdings.items():
         h = histories.get(symbol)
         action, target, stop, why = holding_action(holding, h, market)
         price = h.c if h else 0
         missing |= h is None
-        value = price * holding.shares
+        value = decimal(price) * holding.shares
         holdings_value += value
-        remaining += price * target
+        remaining += decimal(price) * target
         sector = SECTOR[symbol]
         sector_value[sector] = sector_value.get(sector, 0) + value
         recommendations.append(recommendation(symbol, holding.strategy, action, holding.shares, target,
                                               price, stop, equity, why))
-    ceiling_value = equity * market["ceiling"]
+        recommendations[-1]["active_stop"] = holding.stop
+    ceiling_value = account * decimal(market["ceiling"])
     if remaining > ceiling_value:
         weakest = sorted((r for r in recommendations if r["action"] in ("HOLD", "TRIM")),
                          key=lambda r: (histories[r["symbol"]].rs, r["symbol"]))
         for r in weakest:
             excess = remaining - ceiling_value
-            if excess <= 1e-6:
+            if excess <= 0:
                 break
-            keep = max(0, r["target"] - ceil(excess / r["price"]))
-            remaining -= (r["target"] - keep) * r["price"]
+            price = decimal(r["price"])
+            keep = max(0, r["target"] - ceil(excess / price))
+            remaining -= (r["target"] - keep) * price
+            market_reason = f'R4: reduce weaker holdings to the {market["ceiling"]:.0%} exposure ceiling.'
+            if keep and r["action"] == "TRIM":
+                market_reason = f'{r["reason"]} {market_reason}'
             r.update(recommendation(r["symbol"], r["strategy"], "TRIM" if keep else "EXIT", r["held"],
-                                    keep, r["price"], r["stop"], equity,
-                                    f'R4: reduce weaker holdings to the {market["ceiling"]:.0%} exposure ceiling.'))
-    if remaining - ceiling_value > 1e-6:
+                                    keep, r["price"], r["stop"] if keep else r["active_stop"], equity,
+                                    market_reason))
+    holdings_value_out = float(holdings_value)
+    projected_groups = {}
+    for r in recommendations:
+        group = SECTOR[r["symbol"]]
+        projected_groups[group] = projected_groups.get(group, 0) + decimal(r["price"]) * r["target"]
+    for r in recommendations:
+        if not r["target"] or not r["price"]:
+            continue
+        alerts = []
+        if decimal(r["price"]) * r["target"] > name_cap:
+            alerts.append("This holding remains above the 20% name cap.")
+        group = SECTOR[r["symbol"]]
+        if projected_groups[group] > group_cap:
+            alerts.append(f"The priced {group} holdings remain above the 40% group cap.")
+        if alerts:
+            r["cap_alert"] = " ".join(alerts) + " Review size manually."
+    if remaining > ceiling_value:
         note = (f'R4: priced holdings still exceed the {market["ceiling"]:.0%} exposure ceiling '
                 "after proposed actions. Review remaining positions manually; no new exposure is proposed.")
         if missing:
             note += " Unpriced holdings are not included in exposure."
-        return recommendations, holdings_value, note
+        return recommendations, holdings_value_out, note
     if missing:
-        return recommendations, holdings_value, "A holding is missing a same-session quote; no new exposure is proposed."
+        return recommendations, holdings_value_out, "A holding is missing a same-session quote; no new exposure is proposed."
     if market["gate"]:
-        return recommendations, holdings_value, market["gate"]
+        return recommendations, holdings_value_out, market["gate"]
     gross = holdings_value
     count, chosen = 0, set()
-    budget_left = (max(0, .05 - risk["risk_used"]) * equity
-                   if risk["drawdown"] >= .12 - 1e-10 else float("inf"))
+    budget_left = (max(0, Decimal(".05") - decimal(risk["risk_used"])) * account
+                   if risk["drawdown"] >= .12 - 1e-10 else Decimal("Infinity"))
     for symbol, signal, _ in picks:
         if count >= market["new_limit"] or len(holdings) + count >= 8:
             break
@@ -312,27 +346,34 @@ def plan(holdings, histories, picks, market, equity, risk):
         sector = SECTOR[symbol]
         if 1 - signal.stop / signal.entry > min(.08, histories[symbol].adr()) + 1e-9:
             continue
-        rooms = {"20% name cap": .20 * equity, "40% group cap": .40 * equity - sector_value.get(sector, 0),
-                 "R1 gross exposure": market["ceiling"] * equity - gross}
+        rooms = {"the 20% name cap": name_cap, "the 40% group cap": group_cap - sector_value.get(sector, 0),
+                 ("available cash" if market["ceiling"] == 1 else "the regime exposure ceiling"): ceiling_value - gross}
         bound = min(rooms, key=rooms.get)
-        risk_fraction = min(market["risk"], budget_left / equity)
+        risk_fraction = decimal(market["risk"])
         if signal.strategy == "S11-THEME-POSITION":
-            risk_fraction = min(risk_fraction, .003 * market["multiplier"])
-        shares = suggested_shares(equity, risk_fraction, signal.entry, signal.stop, rooms[bound])
+            risk_fraction = min(risk_fraction, Decimal(".003") * decimal(market["multiplier"]))
+        risk_cap = risk_fraction * account
+        entry, stop = map(decimal, (signal.entry, signal.stop))
+        shares = suggested_shares(account, risk_fraction, entry, stop, rooms[bound])
+        if budget_left < risk_cap:
+            shares = min(shares, int(budget_left // (entry - stop)))
         if not shares:
             continue
+        limit = bound
+        if min(risk_cap, budget_left) * entry <= rooms[bound] * (entry - stop):
+            limit = "the remaining drawdown risk budget" if budget_left < risk_cap else "the per-trade risk budget"
         r = recommendation(symbol, signal.strategy, "BUY", 0, shares, signal.entry, signal.stop, equity,
-                           f"{signal.reason} R3: up to {risk_fraction:.3%} equity risk; {bound} limits room. Recheck at next open.")
+                           f"{signal.reason} R3: size limited by {limit}. Recheck size at the actual entry price.")
         recommendations.append(r)
-        gross += shares * signal.entry
-        sector_value[sector] = sector_value.get(sector, 0) + shares * signal.entry
-        budget_left -= r["risk_dollars"]
+        gross += shares * entry
+        sector_value[sector] = sector_value.get(sector, 0) + shares * entry
+        budget_left -= shares * (entry - stop)
         count += 1
         chosen.add(symbol)
     note = "Buy plans do not reuse proceeds from proposed sells."
     if not count:
         note = "No new buy passed the strategy, regime, stop and portfolio constraints today."
-    return recommendations, holdings_value, note
+    return recommendations, holdings_value_out, note
 
 
 def history_as_of(bars, day, minimum):

@@ -7,7 +7,7 @@ const money = (x) => x == null ? "—" : new Intl.NumberFormat("en-US", {
   style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2,
 }).format(x);
 const pct = (x, n = 0) => x == null ? "—" : (100 * x).toFixed(n) + "%";
-const signed = (x) => (x > 0 ? "+" : "") + x;
+const shares = (x) => x.toLocaleString("en-US") + (x === 1 ? " share" : " shares");
 const readableDate = (day) => new Intl.DateTimeFormat("en-US", {
   weekday:"short", month:"short", day:"numeric", year:"numeric", timeZone:"UTC",
 }).format(new Date(day + "T00:00:00Z"));
@@ -153,7 +153,7 @@ function drawMarket() {
         <ul class="market-drivers">${m.drivers.map(text => `<li>${esc(text)}</li>`).join("")}</ul>
         <div class="stats">
           <div><span>EXPOSURE CEILING</span><strong>${pct(m.ceiling)}</strong></div>
-          <div><span>EQUITY RISK / TRADE</span><strong>${pct(m.risk, 3)}</strong></div>
+          <div><span>NEW BUY RISK / TRADE</span><strong>${pct(m.risk, 3)}</strong></div>
           <div><span>MAX NEW BUYS</span><strong>${m.gate ? 0 : m.new_limit}</strong></div>
         </div>
       </article>
@@ -199,26 +199,36 @@ function drawWatch() {
 }
 
 function drawPositions() {
-  $("portfolioSummary").textContent = "Equity " + money(report.equity) + " · priced holdings " +
-    pct(report.held / report.equity, 1) + " · " + report.note +
+  const projected = report.positions.reduce((weight, position) => weight + (position.weight ?? 0), 0);
+  $("portfolioSummary").textContent = "Equity " + money(report.equity) + " · Priced exposure: " +
+    pct(report.held / report.equity, 1) + " now → " + pct(projected, 1) + " after proposed trades. " + report.note +
     (report.excluded.length ? " Not yet held on this date: " + report.excluded.join(", ") + "." : "");
   if (!report.positions.length) {
     $("recs").innerHTML = '<div class="empty">No position actions for this portfolio. Add holdings in Portfolio settings to get manage-or-exit recommendations.</div>';
     return;
   }
   const colors = {BUY: "good", HOLD: "neutral", TRIM: "caution", EXIT: "warning", REVIEW: "caution"};
-  $("recs").innerHTML = `<div class="positions">` + report.positions.map(v => `
+  $("recs").innerHTML = `<div class="positions">` + report.positions.map(v => {
+    const trade = v.change > 0 ? "Buy " + shares(v.change) :
+      v.change < 0 ? "Sell " + shares(-v.change) : "No trade proposed";
+    const raisesStop = v.target > 0 && v.stop > v.active_stop;
+    return `
     <article class="panel position">
       <div class="position-head"><h3>${esc(v.symbol)}</h3><span class="chip ${colors[v.action]}">${esc(v.action)}</span></div>
       <div class="attribution"><span class="caption">${v.action === "BUY" ? "Signal strategy" : "Entry strategy"}</span>
         ${ruleLink(v.strategy)}</div><p>${esc(v.reason)}</p>
+      ${v.cap_alert ? '<small class="caution">' + esc(v.cap_alert) + '</small>' : ""}
       <dl>
-        <div><dt>Shares</dt><dd>${v.held} → ${v.target} (${signed(v.change)})</dd></div>
+        <div><dt>Proposed trade</dt><dd>${trade}</dd></div>
+        <div><dt>Shares now → after</dt><dd>${v.held.toLocaleString("en-US")} → ${v.target.toLocaleString("en-US")}</dd></div>
         <div><dt>Target equity weight</dt><dd>${pct(v.weight, 1)}</dd></div>
-        <div><dt>Reference / stop</dt><dd>${v.price ? money(v.price) : "—"} / ${money(v.stop)}</dd></div>
-        <div><dt>Est. risk to stop</dt><dd>${money(v.risk_dollars)}</dd></div>
+        <div><dt>${v.action === "BUY" ? "Planning entry" : "Session close"}</dt><dd>${v.price ? money(v.price) : "—"}</dd></div>
+        <div><dt>${v.action === "BUY" ? "Initial stop" : raisesStop ? "Raise stop after trim" : "Active stop"}</dt>
+          <dd>${raisesStop ? money(v.active_stop) + " → " : ""}${money(v.stop)}</dd></div>
+        <div><dt>Est. risk after trade</dt><dd>${money(v.risk_dollars)}</dd></div>
       </dl>
-    </article>`).join("") + "</div>";
+    </article>`;
+  }).join("") + "</div>";
 }
 
 const playbookIdeas = {
