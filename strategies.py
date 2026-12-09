@@ -111,7 +111,7 @@ def rank(histories):
 
 def make_signal(key, reason, entry, stop, *, target=None, triggered=True,
                 watch_only=False, reversal=False, cap=.08, multiple=3):
-    if not 0 < stop < entry or 1 - stop / entry > cap + 1e-9:
+    if not 0 < stop < entry or (cap is not None and 1 - stop / entry > cap + 1e-9):
         return None
     if target is None:
         target = entry + multiple * (entry - stop)
@@ -167,7 +167,7 @@ def episodic(h):
     rv = h.last.volume / h.adv(50)
     if gap >= .10 and rv >= 1 and h.ret(63, -1) <= .20:
         return make_signal("S3-EP", f"Opened +{gap:.1%} on {rv:.2f}× daily volume. Early volume and news not verified.",
-                           h.c, h.last.low, triggered=False, watch_only=True)
+                           h.c, h.last.low, triggered=False, watch_only=True, cap=None)
 
 
 def wedge_pop(h, i):

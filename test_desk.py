@@ -58,6 +58,16 @@ class DeskRulesTest(unittest.TestCase):
         self.assertFalse(gap["triggered"])
         self.assertNotIn("COIN", [v["symbol"] for v in r["positions"]])
 
+    def test_episodic_watch_retains_wide_day_low_stop(self):
+        bars = self.data.bars["COIN"]
+        wide_bar = replace(bars[-1], low=bars[-1].close * .89)
+        data = MarketData(dict(self.data.bars, COIN=bars[:-1] + [wide_bar]), "test", "")
+        r = build_report(data, self.day, {})
+        gap = next(v for v in r["watch"] if v["symbol"] == "COIN" and v["strategy"] == "S3-EP")
+        self.assertTrue(gap["watch_only"])
+        self.assertEqual(gap["stop"], wide_bar.low)
+        self.assertNotIn("COIN", [v["symbol"] for v in r["positions"]])
+
     def test_no_lookahead_and_future_holding_excluded(self):
         day = sessions(self.data)[12]
         clipped = {s: [b for b in bars if b.date <= day] for s, bars in self.data.bars.items()}
