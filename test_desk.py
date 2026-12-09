@@ -1,7 +1,9 @@
 from dataclasses import replace
 from datetime import date
 import json
+from pathlib import Path
 import socket
+from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
 from unittest.mock import patch
@@ -10,7 +12,7 @@ from urllib.request import Request, urlopen
 
 from app import DeskServer, Handler, sample_portfolio
 from desk import Holding, build_report, history_as_of, holding_action, index_state, inputs, suggested_shares
-from market_data import Bar, MarketData, decode, demo_market, sessions
+from market_data import Bar, MarketData, decode, demo_market, load_market, sessions
 from strategies import History, make_signal
 
 
@@ -36,6 +38,25 @@ class DeskRulesTest(unittest.TestCase):
         actual = decode(rows, date(2026, 1, 5))
         self.assertEqual([b.date for b in actual], ["2026-01-02", "2026-01-05"])
         self.assertEqual(actual[0].volume, 12_500_000)
+
+    def test_nasdaq_failure_uses_labeled_demo_with_or_without_stale_cache(self):
+        with TemporaryDirectory() as tmp, patch("market_data.fetch", return_value=[]) as fetch:
+            cache = Path(tmp) / "nasdaq.json"
+            with patch("market_data.CACHE", cache):
+                for has_stale_cache in (False, True):
+                    with self.subTest(has_stale_cache=has_stale_cache):
+                        if has_stale_cache:
+                            cache.write_text(json.dumps({
+                                "fetched": "2000-01-01T21:00:00-05:00",
+                                "bars": {s: [list(vars(b).values()) for b in bars]
+                                         for s, bars in self.data.bars.items()},
+                            }))
+                        fetch.reset_mock()
+                        data = load_market()
+                        fetch.assert_called()
+                        self.assertTrue(data.sample)
+                        self.assertEqual(data.source, "Synthetic demo")
+                        self.assertIn("fictional", data.detail)
 
     def test_sepa_uses_prior_pivot_and_trigger_volume(self):
         report = build_report(self.data, self.day, {})

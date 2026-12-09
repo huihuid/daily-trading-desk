@@ -106,10 +106,7 @@ def load_market():
     with ThreadPoolExecutor(max_workers=12) as pool:
         bars = {s: b for s, b in zip(symbols, pool.map(lambda s: fetch(s, cutoff), symbols)) if b}
     if not covered(bars):
-        if saved:
-            return MarketData(saved[1], "Nasdaq · stale cache",
-                              f"Refresh unavailable; using the snapshot fetched {saved[0]:%b %d, %Y %H:%M %Z}.")
-        return demo_market("Nasdaq unavailable or incomplete; using offline examples.")
+        return demo_market("Nasdaq unavailable or incomplete. All demo prices and signals are fictional.")
     payload = {"fetched": now.isoformat(), "bars": {s: [list(vars(b).values()) for b in rows]
                                                   for s, rows in bars.items()}}
     try:
