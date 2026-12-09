@@ -283,7 +283,7 @@ def theme(h, group, stats):
         return
     step = 10 if h.c >= 100 else 5
     round_number = (int(h.c / step) + 1) * step
-    swing_highs = [b.high for prior, b, after in zip(h.bars[-253:-3], h.bars[-252:-2], h.bars[-251:-1])
+    swing_highs = [b.high for prior, b, after in zip(h.bars[:-3], h.bars[1:-2], h.bars[2:-1])
                    if b.high > h.c and b.high > prior.high and b.high >= after.high]
     target = min([round_number, *swing_highs])
     signal = make_signal("S11-THEME-POSITION",

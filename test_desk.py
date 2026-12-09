@@ -389,6 +389,17 @@ class DeskRulesTest(unittest.TestCase):
         h.rs = 100
         self.assertEqual(theme(h, "Semiconductors", groups).target, 108)
 
+    def test_s11_rr_rejects_buy_if_swing_high_older_than_one_year_is_within_4r(self):
+        _, history, _ = self.management_fixture("S11-THEME-POSITION", [100]*300 + [104], 1)
+        history.rs = 100
+        groups = {"Semiconductors": (3, .20)}
+        self.assertEqual(theme(history, "Semiconductors", groups).target, 110)
+        bars = history.bars[:]
+        bars[-260] = replace(bars[-260], high=106)
+        blocked = History(bars)
+        blocked.rs = 100
+        self.assertIsNone(theme(blocked, "Semiconductors", groups))
+
     def test_r3_filters_weak_rr_and_uses_s11_specific_drawdown_risk_ceiling(self):
         histories = {"NVDA": History(self.data.bars["NVDA"])}
         equity = 100_000
