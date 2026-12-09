@@ -83,7 +83,7 @@
       <div class="dialog-head"><div><span class="eyebrow">PORTFOLIO INPUTS</span><h2>Portfolio settings</h2></div><button type="button" class="button" id="close" aria-label="Close portfolio settings">✕</button></div>
       <p class="intro">Inputs stay in this browser. For older sessions, use the portfolio and equity that applied on that date.</p>
       <div class="grid fields">
-        <label>Account equity ($)<input id="equity" type="number" min="1" step="any" required></label>
+        <label>Total account equity, including cash ($)<input id="equity" type="number" min="1" step="any" required></label>
         <label>Peak equity ($)<input id="peak" type="number" min="1" step="any" placeholder="Optional"></label>
         <label>Month-start equity ($)<input id="month_start" type="number" min="1" step="any" placeholder="Optional"></label>
       </div>
@@ -94,6 +94,7 @@
         <label>Five-trade loss used (%)<input id="risk_used" type="number" min="0" max="100" step="any" placeholder="0"></label>
       </div></details>
       <div class="holding-head"><h3>Current holdings</h3><button type="button" class="button" id="add">＋ Add holding</button></div>
+      <p class="intro">Enter all holdings for this account. Buy sizing treats equity minus the value of entered holdings as cash.</p>
       <datalist id="symbols"></datalist>
       <div id="holdings"></div>
       <p id="formError" class="notice" role="alert" hidden></p>
