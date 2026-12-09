@@ -254,11 +254,12 @@ def plan(holdings, histories, picks, market, equity, risk):
         sector_value[sector] = sector_value.get(sector, 0) + value
         recommendations.append(recommendation(symbol, holding.strategy, action, holding.shares, target,
                                               price, stop, equity, why))
-    if remaining > equity * market["ceiling"]:
+    ceiling_value = equity * market["ceiling"]
+    if remaining > ceiling_value:
         weakest = sorted((r for r in recommendations if r["action"] in ("HOLD", "TRIM")),
                          key=lambda r: (histories[r["symbol"]].rs, r["symbol"]))
         for r in weakest:
-            excess = remaining - equity * market["ceiling"]
+            excess = remaining - ceiling_value
             if excess <= 1e-6:
                 break
             keep = max(0, r["target"] - ceil(excess / r["price"]))
@@ -266,6 +267,12 @@ def plan(holdings, histories, picks, market, equity, risk):
             r.update(recommendation(r["symbol"], r["strategy"], "TRIM" if keep else "EXIT", r["held"],
                                     keep, r["price"], r["stop"], equity,
                                     f'R4: reduce weaker holdings to the {market["ceiling"]:.0%} exposure ceiling.'))
+    if remaining - ceiling_value > 1e-6:
+        note = (f'R4: priced holdings still exceed the {market["ceiling"]:.0%} exposure ceiling '
+                "after proposed actions. Review remaining positions manually; no new exposure is proposed.")
+        if missing:
+            note += " Unpriced holdings are not included in exposure."
+        return recommendations, holdings_value, note
     if missing:
         return recommendations, holdings_value, "A holding is missing a same-session quote; no new exposure is proposed."
     if market["gate"]:

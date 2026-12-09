@@ -109,6 +109,13 @@ class DeskRulesTest(unittest.TestCase):
             with self.subTest(day=day):
                 self.assertIsNone(build_report(self.data, day, recovered)["market"]["month_lock_date"])
 
+    def test_review_positions_above_exposure_ceiling_are_flagged(self):
+        holding = dict(self.portfolio["holdings"][0], shares=1000, strategy="S6-INTRADAY-SQUEEZE")
+        result = build_report(self.data, self.day, {"holdings": [holding]})
+        self.assertEqual([r["action"] for r in result["positions"]], ["REVIEW"])
+        self.assertGreater(result["positions"][0]["weight"], result["market"]["ceiling"])
+        self.assertIn("still exceed the 60% exposure ceiling", result["note"])
+
     def test_strategy_management_does_not_trim_twice_and_gap_hits_stop(self):
         _, holdings, _ = inputs(self.portfolio)
         nvda, amd = (history_as_of(self.data.bars[s], self.day, 253) for s in ("NVDA", "AMD"))
