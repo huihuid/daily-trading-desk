@@ -51,13 +51,13 @@
     {
       "id": "S4-KELL-CYCLE",
       "name": "Kell \u00b7 Price action cycle",
-      "total_return": -0.016906739319999864,
-      "annualized_return": -0.0034048451520344303,
-      "max_drawdown": 0.021566646361452557,
-      "trades": 9,
-      "win_rate": 0.1111111111111111,
-      "expectancy": -0.021289460808035274,
-      "vs_spy": -0.5562033966986498
+      "total_return": -0.016101030519999893,
+      "annualized_return": -0.0032415247761078403,
+      "max_drawdown": 0.020764756658033456,
+      "trades": 8,
+      "win_rate": 0.125,
+      "expectancy": -0.021108093215309504,
+      "vs_spy": -0.5553976878986498
     },
     {
       "id": "S5-PULLBACK-RECLAIM",
@@ -109,13 +109,13 @@
     {
       "id": "S11-THEME-POSITION",
       "name": "J Law \u00b7 Theme leadership",
-      "total_return": -0.025370750239999573,
-      "annualized_return": -0.005127037160893022,
-      "max_drawdown": 0.05521565749443591,
-      "trades": 12,
-      "win_rate": 0.0,
-      "expectancy": -0.020023935663247828,
-      "vs_spy": -0.5646674076186495
+      "total_return": -0.003962868199999914,
+      "annualized_return": -0.0007939253268065549,
+      "max_drawdown": 0.011308604541674261,
+      "trades": 4,
+      "win_rate": 0.25,
+      "expectancy": -0.012267715177252836,
+      "vs_spy": -0.5432595255786499
     },
     {
       "id": "S12-PARABOLIC-SHORT",
