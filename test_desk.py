@@ -9,7 +9,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from app import DeskServer, Handler, sample_portfolio
-from desk import build_report, history_as_of, holding_action, index_state, inputs, suggested_shares
+from desk import Holding, build_report, history_as_of, holding_action, index_state, inputs, suggested_shares
 from market_data import Bar, MarketData, decode, demo_market, sessions
 from strategies import History, make_signal
 
@@ -20,6 +20,13 @@ class DeskRulesTest(unittest.TestCase):
         cls.data = demo_market()
         cls.day = sessions(cls.data)[0]
         cls.portfolio = sample_portfolio(cls.data)
+
+    def management_fixture(self, strategy, closes, age):
+        days = [b.date for b in self.data.bars["SPY"][-len(closes):]]
+        history = History([Bar(day, close, close+1, close-1, close, 1_000_000)
+                           for day, close in zip(days, closes)])
+        holding = Holding("NVDA", 30, 100, 85, 85, strategy, days[-1-age], False)
+        return holding, history, {"regime": "Confirmed Uptrend"}
 
     def test_nasdaq_decode_filters_future_invalid_and_unordered_rows(self):
         bar = {"open": "$100.00", "high": "$103.11", "low": "$99.50", "close": "$101.20",
@@ -112,6 +119,14 @@ class DeskRulesTest(unittest.TestCase):
         exit_ = holding_action(holdings["AMD"], amd, state)
         self.assertEqual(exit_[0], "EXIT")
         self.assertIn("Open gapped below", exit_[3])
+
+    def test_momentum_and_episodic_trails_activate_after_partial(self):
+        for strategy in ("S2-MOMO-BO", "S3-EP"):
+            with self.subTest(strategy=strategy):
+                holding, history, market = self.management_fixture(strategy, [100]*50 + [98], 1)
+                self.assertEqual(holding_action(holding, history, market)[0], "HOLD")
+                self.assertEqual(holding_action(replace(holding, trimmed=True), history, market)[0], "EXIT")
+                self.assertEqual(holding_action(replace(holding, stop=98), history, market)[0], "EXIT")
 
     def test_invalid_portfolio_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Account equity"):

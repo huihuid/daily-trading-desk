@@ -183,6 +183,8 @@ def holding_action(holding, h, market):
         "S9": (h.sma(50), "SMA50", day.volume >= h.adv(50) or h.closes[-2] < h.sma(50, -1)),
         "S10": (h.sma(150), "30-week SMA proxy", True), "S11": (0, "", False),
     }.get(prefix)
+    if prefix in {"S2", "S3"} and not holding.trimmed:
+        trail = None
     if prefix == "S7" and (age >= 20 or h.c >= entry + 3*r):
         return "EXIT", 0, stop, "S7: 3R closing target or 20-session time stop reached."
     if prefix == "S9b" and market["regime"] != "Confirmed Uptrend":
