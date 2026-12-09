@@ -65,9 +65,6 @@ async function configure() {
     portfolio = readSaved();
     $("date").innerHTML = config.dates.map(d => '<option value="' + esc(d) + '">' + esc(readableDate(d)) + "</option>").join("");
     $("symbols").innerHTML = config.universe.map(s => '<option value="' + esc(s) + '"></option>').join("");
-    $("source").textContent = config.source;
-    $("source").className = "source" + (config.sample ? " demo" : "");
-    $("sourceDetail").textContent = config.detail;
     $("mode").hidden = config.forced_demo;
     $("date").disabled = $("edit").disabled = false;
     nav();
@@ -105,6 +102,9 @@ async function loadReport(data, save = false) {
       $("portfolio").close();
     }
     report = result;
+    $("source").textContent = result.source;
+    $("source").className = "source" + (result.sample ? " demo" : "");
+    $("sourceDetail").textContent = result.detail;
     expanded = false;
     drawMarket();
     drawWatch();

@@ -21,6 +21,15 @@ STATIC = {"/": ("index.html", "text/html"), "/ui.js": ("ui.js", "text/javascript
           "/style.css": ("style.css", "text/css")}
 
 
+def source_info(data, latest_session):
+    detail = data.detail
+    if not data.sample:
+        detail += f" Latest common index session: {latest_session}."
+        if latest_session < (datetime.now(ET).date() - timedelta(days=4)).isoformat():
+            detail += " Source is lagging; verify quotes before using the plan."
+    return {"source": data.source, "detail": detail, "sample": data.sample}
+
+
 def sample_portfolio(data):
     day = sessions(data)[0]
     holds = []
@@ -85,13 +94,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/config":
             data = self.server.market(sample, refresh=True)
             days = sessions(data)
-            detail = data.detail
-            if not data.sample:
-                detail += f" Latest common index session: {days[0]}."
-                if days[0] < (datetime.now(ET).date() - timedelta(days=4)).isoformat():
-                    detail += " Source is lagging; verify quotes before using the plan."
-            return self.json({"dates": days, "source": data.source, "detail": detail,
-                              "sample": data.sample, "forced_demo": self.server.demo,
+            return self.json({"dates": days, **source_info(data, days[0]), "forced_demo": self.server.demo,
                               "rules": RULES, "universe": sorted(SECTOR),
                               "example": sample_portfolio(data) if data.sample else None})
         self.send_error(HTTPStatus.NOT_FOUND)
@@ -108,10 +111,11 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(raw, dict) or not isinstance(raw.get("date"), str):
                 raise ValueError("Choose a completed session.")
             data = self.server.market(sample)
-            if raw["date"] not in sessions(data):
+            days = sessions(data)
+            if raw["date"] not in days:
                 raise ValueError("Session not available for this data mode. Reload to refresh dates.")
             result = build_report(data, raw["date"], raw.get("portfolio", {}))
-            self.json(result)
+            self.json({**result, **source_info(data, days[0])})
         except ValueError as e:
             self.json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
 

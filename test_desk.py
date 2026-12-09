@@ -210,6 +210,43 @@ class DeskRulesTest(unittest.TestCase):
 
 
 class DemoHTTPTest(unittest.TestCase):
+    def test_report_labels_the_snapshot_after_refresh_changes_data_source(self):
+        fallback = demo_market("Nasdaq unavailable. Demo prices and signals are fictional.")
+        nasdaq = MarketData(fallback.bars, "Nasdaq · daily", "Fetched just now.")
+        with patch("app.load_market", side_effect=[nasdaq, fallback]), DeskServer(("127.0.0.1", 0), False) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            base = f"http://127.0.0.1:{server.server_port}"
+            try:
+                with urlopen(base + "/api/config", timeout=3) as response:
+                    first_tab = json.load(response)
+                self.assertFalse(first_tab["sample"])
+                self.assertEqual(first_tab["source"], nasdaq.source)
+                raw = json.dumps({"date": first_tab["dates"][0]}).encode()
+
+                def post():
+                    req = Request(base + "/api/report", raw, {"Content-Type": "application/json"})
+                    with urlopen(req, timeout=3) as response:
+                        return json.load(response)
+
+                live_report = post()
+                self.assertEqual(live_report["source"], first_tab["source"])
+                self.assertEqual(live_report["detail"], first_tab["detail"])
+                self.assertFalse(live_report["sample"])
+                server.loaded_at -= 900
+                with urlopen(base + "/api/config", timeout=3) as response:
+                    self.assertTrue(json.load(response)["sample"])
+
+                report = post()
+                self.assertEqual(report["date"], first_tab["dates"][0])
+                self.assertTrue(report["sample"])
+                self.assertEqual(report["source"], fallback.source)
+                self.assertEqual(report["detail"], fallback.detail)
+            finally:
+                server.shutdown()
+                server.loader.shutdown()
+                thread.join()
+
     def test_incomplete_request_body_times_out(self):
         with patch.object(Handler, "timeout", .05), DeskServer(("127.0.0.1", 0), True) as server:
             thread = Thread(target=server.serve_forever, daemon=True)
