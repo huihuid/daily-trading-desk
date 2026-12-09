@@ -44,9 +44,23 @@ See the [strategy research](https://app.devin.ai/attachments/107fa258-dc66-478f-
 
 **Nasdaq historical daily bars** supply a curated universe of 86 liquid U.S.-listed names and two ETF proxies. The server looks for a session only after the scheduled New York close (normally 16:00 ET, 13:00 ET on scheduled early closes). Weekends and scheduled U.S. equity holidays do not advance the cutoff. The page shows the latest common SPY/QQQ session and warns if the expected bars haven't arrived; unscheduled closures may appear as missing bars. The server reuses a current batch for up to four hours at `~/.cache/daily-trading-desk/nasdaq.json`; set `DESK_CACHE` to override the directory. On a slow first load or a failed fetch, the desk offers labeled fictional demo data rather than waiting for the full download. Use **Retry market data** to check again; when waiting for a batch, retries share the existing download or start a new one after a short cooldown. The page also shows eligible coverage because individual names can lag or be absent. Check provider terms before redistributing data.
 
-Each report uses only bars dated at or before the selected session. A triggered plan uses the close as a reference for the next session, not as an executable fill. Verify prices, stops and splits independently; vendor corporate-action adjustments are not audited. The fixed universe is not point-in-time, daily stops cannot determine intraday ordering, and transaction costs, slippage and gap fills are not modeled. The date selector is **not** a backtest or a result validation. A realistic replay needs point-in-time membership, splits, fundamentals, fills, and explicit costs.
+Each daily report uses only bars dated at or before the selected session. A triggered plan uses the close as a reference for the next session, not as an executable fill. Verify prices, stops and splits independently; vendor corporate-action adjustments are not audited. The daily report's date selector is not a backtest: use **View five-year backtest** for the separate historical replay.
 
 **Educational research only; not financial advice.** Competition returns are not typical or a forecast. A stop is not a guarantee of execution or maximum loss.
+
+## Five-year backtest
+
+Run the app and open [the backtest](http://127.0.0.1:8000/backtest). The checked-in snapshot is independent of the daily report and its demo switch; the browser does not fetch historical bars or recompute scores. To regenerate with the latest completed Nasdaq session and an extra year of warm-up, run:
+
+```sh
+python3 backtest.py
+# Or reproduce with an explicit cutoff:
+python3 backtest.py --through 2026-12-08
+```
+
+The replay uses each tradable daily scanner as written (S1, S2, S4, S5, S8 and S11) in a separate $100,000 cash portfolio, with shared outlook, risk and sizing rules. S3 and S7 are watch-only, S6 and S12 require intraday data, S9 and S10 require point-in-time fundamentals, and S9b is disabled. Signals and close-based exits are executed at the next session's open, with buy sizing and stop distance rechecked; live stops use gap-aware fills, with 20 bps of slippage per side. SPY is bought at the first open and everything is liquidated at the end. Returns exclude dividends and commissions. Max drawdown uses daily closing equity; win rate and expectancy count fully exited positions (grouping partial sales), with expectancy expressed as mean net P/L divided by initial trade cost. The SPY delta is in percentage points.
+
+**Survivorship and selection bias are not corrected:** the replay uses the current curated desk watchlist with historical price, history and liquidity filters. There is no point-in-time membership list or systematic inclusion of delisted stocks. This can inflate results and change breadth, group strength and relative-strength rankings. Vendor corporate actions are unaudited; this is an exploratory replay rather than evidence of an investable edge.
 
 ## Tests
 

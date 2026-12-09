@@ -293,7 +293,7 @@ def recommendation(symbol, strategy, action, held, target, price, stop, equity, 
 
 
 def plan(holdings, histories, picks, market, equity, risk):
-    recommendations, holdings_value, remaining, sector_value = [], 0, 0, {}
+    recommendations, holdings_value, remaining = [], 0, 0
     account = decimal(equity)
     name_cap, group_cap = account * Decimal(".20"), account * Decimal(".40")
     missing = False
@@ -305,11 +305,11 @@ def plan(holdings, histories, picks, market, equity, risk):
         value = decimal(price) * holding.shares
         holdings_value += value
         remaining += decimal(price) * target
-        sector = SECTOR[symbol]
-        sector_value[sector] = sector_value.get(sector, 0) + value
-        recommendations.append(recommendation(symbol, holding.strategy, action, holding.shares, target,
-                                              price, stop, equity, why, rule))
-        recommendations[-1]["active_stop"] = holding.stop
+        row = recommendation(symbol, holding.strategy, action, holding.shares, target,
+                             price, stop, equity, why, rule)
+        row["active_stop"] = holding.stop
+        row["strategy_trim"] = action == "TRIM"
+        recommendations.append(row)
     ceiling_value = account * decimal(market["ceiling"])
     if remaining > ceiling_value:
         weakest = sorted((r for r in recommendations if r["action"] in ("HOLD", "TRIM")),
@@ -353,9 +353,33 @@ def plan(holdings, histories, picks, market, equity, risk):
         return recommendations, holdings_value_out, "A holding is missing a same-session quote; no new exposure is proposed."
     if market["gate"]:
         return recommendations, holdings_value_out, market["gate"]
-    gross = holdings_value
+    buys = entry_plan(holdings, histories, picks, market, equity, risk)
+    recommendations.extend(buys)
+    note = "Buy plans do not reuse proceeds from proposed sells."
+    if not buys:
+        note = "No new buy passed the strategy, regime, stop and portfolio constraints today."
+    return recommendations, holdings_value_out, note
+
+
+def entry_plan(holdings, histories, picks, market, equity, risk, *, prices=None, cash=None):
+    prices = prices if prices is not None else {s: h.c for s, h in histories.items()}
+    account = decimal(equity)
+    name_cap, group_cap = account * Decimal(".20"), account * Decimal(".40")
+    ceiling_value = account * decimal(market["ceiling"])
+    if cash is not None:
+        cash = decimal(cash)
+    sector_value = {}
+    gross = 0
+    for symbol, holding in holdings.items():
+        if symbol not in prices:
+            return []
+        value = holding.shares * decimal(prices[symbol])
+        gross += value
+        sector = SECTOR[symbol]
+        sector_value[sector] = sector_value.get(sector, 0) + value
+    recommendations = []
     count, chosen = 0, set()
-    budget_left = (max(0, Decimal(".05") - risk["risk_used"]) * account
+    budget_left = (max(0, Decimal(".05") - decimal(risk["risk_used"])) * account
                    if risk["drawdown"] >= .12 - 1e-10 else Decimal("Infinity"))
     for symbol, signal, _ in picks:
         if count >= market["new_limit"] or len(holdings) + count >= 8:
@@ -376,6 +400,8 @@ def plan(holdings, histories, picks, market, equity, risk):
             continue
         rooms = {"the 20% name cap": name_cap, "the 40% group cap": group_cap - sector_value.get(sector, 0),
                  ("available cash" if market["ceiling"] == 1 else "the regime exposure ceiling"): ceiling_value - gross}
+        if cash is not None:
+            rooms["available cash"] = min(cash, rooms.get("available cash", cash))
         bound = min(rooms, key=rooms.get)
         risk_fraction = decimal(market["risk"])
         if signal.strategy == "S11-THEME-POSITION":
@@ -395,14 +421,13 @@ def plan(holdings, histories, picks, market, equity, risk):
                            signal.rule or f"{signal.strategy.split('-')[0]}.entry")
         recommendations.append(r)
         gross += shares * entry
+        if cash is not None:
+            cash -= shares * entry
         sector_value[sector] = sector_value.get(sector, 0) + shares * entry
         budget_left -= shares * (entry - stop)
         count += 1
         chosen.add(symbol)
-    note = "Buy plans do not reuse proceeds from proposed sells."
-    if not count:
-        note = "No new buy passed the strategy, regime, stop and portfolio constraints today."
-    return recommendations, holdings_value_out, note
+    return recommendations
 
 
 def history_as_of(bars, day, minimum):
@@ -411,8 +436,7 @@ def history_as_of(bars, day, minimum):
         return History(bars[:end])
 
 
-def build_report(data, day, raw):
-    equity, holdings, risk = inputs(raw)
+def session_inputs(data, day):
     indexes = {s: history_as_of(data.bars[s], day, 253) for s in INDEXES}
     if not all(indexes.values()):
         raise ValueError("Choose a completed session listed by the data source.")
@@ -421,6 +445,12 @@ def build_report(data, day, raw):
     universe = {s: h for s, h in all_histories.items() if h.c >= 5 and
                 sum(b.close * b.volume for b in h.bars[-20:]) / 20 >= 20_000_000}
     picks = scan(universe, SECTOR)
+    return indexes, all_histories, universe, picks
+
+
+def build_report(data, day, raw):
+    equity, holdings, risk = inputs(raw)
+    indexes, all_histories, universe, picks = session_inputs(data, day)
     market = outlook(indexes, universe, picks, risk)
     active = {s: h for s, h in holdings.items() if h.opened <= day}
     recs, held, note = plan(active, all_histories, picks, market, equity, risk)

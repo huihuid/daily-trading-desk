@@ -1,0 +1,126 @@
+{
+  "start": "2021-12-08",
+  "end": "2026-12-08",
+  "sessions": 1255,
+  "source": "Nasdaq historical daily OHLCV",
+  "configured": 86,
+  "missing_symbols": [],
+  "missing_index_sessions": [
+    "2026-04-20"
+  ],
+  "minimum_eligible": 66,
+  "eligible_days": 1254,
+  "initial_equity": 100000,
+  "slippage": 0.002,
+  "benchmark": {
+    "total_return": 0.53929665737865,
+    "annualized_return": 0.09010623881044344,
+    "max_drawdown": 0.2536057440706704,
+    "trades": null,
+    "win_rate": null,
+    "expectancy": null
+  },
+  "strategies": [
+    {
+      "id": "S1-SEPA",
+      "name": "Minervini \u00b7 Trend Template + VCP",
+      "total_return": 0.0,
+      "annualized_return": 0.0,
+      "max_drawdown": 0,
+      "trades": 0,
+      "win_rate": null,
+      "expectancy": null,
+      "vs_spy": -0.53929665737865
+    },
+    {
+      "id": "S2-MOMO-BO",
+      "name": "Momentum breakout",
+      "total_return": 0.0,
+      "annualized_return": 0.0,
+      "max_drawdown": 0,
+      "trades": 0,
+      "win_rate": null,
+      "expectancy": null,
+      "vs_spy": -0.53929665737865
+    },
+    {
+      "id": "S3-EP",
+      "name": "Episodic pivot",
+      "reason": "Daily gaps are watch-only; needs catalyst, early volume and opening-range data."
+    },
+    {
+      "id": "S4-KELL-CYCLE",
+      "name": "Kell \u00b7 Price action cycle",
+      "total_return": -0.016906739319999864,
+      "annualized_return": -0.0034048451520344303,
+      "max_drawdown": 0.021566646361452557,
+      "trades": 9,
+      "win_rate": 0.1111111111111111,
+      "expectancy": -0.021289460808035274,
+      "vs_spy": -0.5562033966986498
+    },
+    {
+      "id": "S5-PULLBACK-RECLAIM",
+      "name": "Luk \u00b7 Pullback reclaim",
+      "total_return": 0.01755009882000036,
+      "annualized_return": 0.0034860419522051433,
+      "max_drawdown": 0.030686181864514772,
+      "trades": 17,
+      "win_rate": 0.17647058823529413,
+      "expectancy": 0.06286443445545369,
+      "vs_spy": -0.5217465585586496
+    },
+    {
+      "id": "S6-INTRADAY-SQUEEZE",
+      "name": "Gajjala \u00b7 Intraday squeeze",
+      "reason": "Needs intraday pattern, volume and execution data."
+    },
+    {
+      "id": "S7-LASTHOUR-ACCUM",
+      "name": "Lokhandwala \u00b7 Late accumulation",
+      "reason": "Daily accumulation is watch-only; needs final-hour confirmation."
+    },
+    {
+      "id": "S8-WEEKLY-BASE",
+      "name": "Pierpont \u00b7 Long base",
+      "total_return": 0.0,
+      "annualized_return": 0.0,
+      "max_drawdown": 0,
+      "trades": 0,
+      "win_rate": null,
+      "expectancy": null,
+      "vs_spy": -0.53929665737865
+    },
+    {
+      "id": "S9-CANSLIM-LEADER",
+      "name": "CAN SLIM \u00b7 Growth leaders",
+      "reason": "Needs point-in-time quarterly EPS and sales growth."
+    },
+    {
+      "id": "S9b-TQQQ-REGIME",
+      "name": "Jha \u00b7 TQQQ overlay",
+      "reason": "The optional leveraged overlay is disabled in the desk."
+    },
+    {
+      "id": "S10-BEST-POSITION",
+      "name": "Khandelwal \u00b7 B.E.S.T.",
+      "reason": "Needs point-in-time fundamentals and a qualitative thesis."
+    },
+    {
+      "id": "S11-THEME-POSITION",
+      "name": "J Law \u00b7 Theme leadership",
+      "total_return": -0.025370750239999573,
+      "annualized_return": -0.005127037160893022,
+      "max_drawdown": 0.05521565749443591,
+      "trades": 12,
+      "win_rate": 0.0,
+      "expectancy": -0.020023935663247828,
+      "vs_spy": -0.5646674076186495
+    },
+    {
+      "id": "S12-PARABOLIC-SHORT",
+      "name": "Parabolic short",
+      "reason": "Needs intraday reversal execution and borrow data; shorts are disabled."
+    }
+  ]
+}

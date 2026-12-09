@@ -11,6 +11,7 @@ from time import monotonic
 from urllib.parse import parse_qs, urlsplit
 from threading import Lock
 
+from backtest import ARTIFACT
 from desk import build_report
 from market_data import ET, SECTOR, demo_market, expected_session, load_market, sessions
 from strategies import RULES
@@ -18,7 +19,8 @@ from strategies import RULES
 
 ROOT = Path(__file__).resolve().parent
 STATIC = {"/": ("index.html", "text/html"), "/ui.js": ("ui.js", "text/javascript"),
-          "/style.css": ("style.css", "text/css")}
+          "/style.css": ("style.css", "text/css"), "/backtest": ("backtest.html", "text/html"),
+          "/backtest.js": ("backtest.js", "text/javascript")}
 
 
 def source_info(data, latest_session, selected=None):
@@ -111,6 +113,13 @@ class Handler(BaseHTTPRequestHandler):
         if path in STATIC:
             name, content_type = STATIC[path]
             return self.send_content((ROOT / name).read_bytes(), content_type)
+        if path == "/api/backtest":
+            try:
+                payload = ARTIFACT.read_bytes()
+            except FileNotFoundError:
+                return self.json({"error": "No historical snapshot is available. Run python3 backtest.py to generate one."},
+                                 HTTPStatus.SERVICE_UNAVAILABLE)
+            return self.send_content(payload, "application/json")
         if path == "/api/config":
             data = self.server.market(sample, refresh=True)
             days = sessions(data)

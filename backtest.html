@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Five-year backtest — Trading Desk</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/backtest.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="shell top-inner">
+      <a class="brand" href="/"><span class="logo" aria-hidden="true">↗</span><strong>Trading Desk</strong></a>
+      <a class="button backtest-link" href="/">← Daily report</a>
+    </div>
+  </header>
+  <main class="shell">
+    <div class="hero">
+      <div>
+        <div class="eyebrow"><i></i> STRATEGY RESEARCH</div>
+        <h1>Five-year backtest<span>.</span></h1>
+        <p>Desk strategies replayed independently, against SPY buy-and-hold.</p>
+      </div>
+    </div>
+    <p class="loading" id="backtest-status" role="status">Loading the historical snapshot…</p>
+    <div id="backtest-results" hidden>
+      <div class="data-bar">
+        <div><span class="source">HISTORICAL SNAPSHOT</span><span id="backtest-window"></span></div>
+      </div>
+      <aside class="notice" aria-label="Survivorship bias">
+        <strong>Survivorship bias is not corrected.</strong> The replay uses today’s fixed desk watchlist, not the stocks
+        that were available at each historical date. Delisted names are not systematically included. This can overstate
+        performance and also distort relative-strength rankings, group strength and market breadth.
+      </aside>
+      <section aria-labelledby="scored-title">
+        <div class="section-head"><div><span class="eyebrow">01 / PERFORMANCE</span><h2 id="scored-title">Strategy scorecard</h2></div></div>
+        <p class="intro" id="backtest-summary"></p>
+        <div class="backtest-scores" id="backtest-scores"></div>
+      </section>
+      <section aria-labelledby="unscored-title">
+        <div class="section-head"><div><span class="eyebrow">02 / COVERAGE</span><h2 id="unscored-title">Not tested</h2></div></div>
+        <p class="intro">No score does not mean no edge. These desk playbooks are watch-only, disabled, or require more than daily prices and volume.</p>
+        <ul class="backtest-unscored" id="backtest-unscored"></ul>
+      </section>
+      <section aria-labelledby="method-title">
+        <div class="section-head"><div><span class="eyebrow">03 / METHODOLOGY</span><h2 id="method-title">How to read the replay</h2></div></div>
+        <div class="panel backtest-method">
+          <p id="backtest-data"></p>
+          <p>Each strategy has its own cash account and uses the full watchlist for the shared outlook (R1),
+            its own equity and trades for circuit breakers (R2), and the desk’s size limits (R3) and exit/trim
+            rules (R4). Pilot sizing ends once gains since the last return to cash cover one full base-risk trade.
+            At 12% drawdown, losses are tracked in five-completed-trade groups until recovery.</p>
+          <p>Close-confirmed orders fill at the next open; buys are repriced and resized, and can be skipped.
+            Stops fill at the stop or at the open if price gaps through. Orders without an opening quote do not
+            fill that session. Missing closes are marked at the last known price; any remaining positions are
+            liquidated at the end using the last available close.
+            The cost assumption applies to every fill, including SPY. Dividends, commissions, interest and taxes
+            are not modeled. Vendor split adjustments were not independently audited.</p>
+          <p>Drawdown uses daily closing equity. A trade runs from entry to full exit, including partial sales.
+            Expectancy is the arithmetic mean of net trade returns on initial position cost.
+            “vs SPY” is the difference in total returns, in percentage points.</p>
+        </div>
+      </section>
+    </div>
+    <footer>RESEARCH ONLY <span>·</span> Simulated historical results do not predict future performance. No orders are placed.</footer>
+  </main>
+</body>
+</html>
