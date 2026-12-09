@@ -2,7 +2,9 @@ from dataclasses import replace
 from datetime import date, datetime
 import json
 from pathlib import Path
+from shutil import which
 import socket
+import subprocess
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from time import monotonic
@@ -376,6 +378,14 @@ class DemoHTTPTest(unittest.TestCase):
                 server.shutdown()
                 server.loader.shutdown()
                 thread.join()
+
+
+class PortfolioUITest(unittest.TestCase):
+    @unittest.skipUnless(which("node"), "Node.js is required to run the UI regression test")
+    def test_automatic_demo_requires_opt_in_to_apply_portfolio(self):
+        script = Path(__file__).with_name("test_ui.js")
+        result = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

@@ -101,6 +101,10 @@ async function configure(keepDate = false) {
 
 async function loadReport(data, save = false) {
   if (!config) return;
+  if (save && config.sample && !sample && !config.forced_demo) {
+    message($("formError"), "Market data is unavailable. Retry market data or switch to the offline demo.");
+    return;
+  }
   const id = ++sequence;
   const selected = $("date").value;
   const month = selected.slice(0, 7);
